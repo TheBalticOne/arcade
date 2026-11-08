@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>BATTLESHIPS</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: #0b1622; color: #eee; font-family: monospace; overflow-x: hidden; overflow-y: auto;
+         display: flex; flex-direction: column; align-items: center;
+         padding: 52px 8px calc(12px + env(safe-area-inset-bottom)); user-select: none;
+         -webkit-user-select: none; touch-action: manipulation; }
+  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
+  .menu-btn:active { background: rgba(255,255,255,0.2); }
+  #head { position: fixed; top: 14px; left: 12px; font-size: 14px; font-weight: bold; color: #ffd166; letter-spacing: 1px; }
+  #sub { font-size: 13px; color: #8ecae6; margin-bottom: 6px; text-align: center; min-height: 1.3em; }
+  .grid { --g: 2px; display: grid; grid-template-columns: repeat(10, 1fr); gap: var(--g); background: #12304a;
+          padding: var(--g); border-radius: 4px; position: relative; }
+  #big { width: min(94vw, calc((100svh - 220px) * .67)); }
+  #small { width: min(46vw, calc((100svh - 220px) * .33)); --g: 1px; }
+  .grid div { aspect-ratio: 1; background: #1d4e75; border-radius: 2px; }
+  #big.fire div:not(.shot) { cursor: pointer; }
+  #big.fire div:not(.shot):active { background: #2f6f9f; }
+  .grid div.bad { background: #b5544a; }
+  /* ships + shot markers are drawn on an SVG layer over the cells; one cell pitch = 10 units */
+  .grid svg.layer { position: absolute; left: var(--g); top: var(--g); width: calc(100% - var(--g));
+                    height: calc(100% - var(--g)); pointer-events: none; overflow: visible; }
+  .grid.flash svg.layer { opacity: .4; }
+  .ship .hull { fill: #8d99ae; stroke: #222c3a; stroke-width: .45; }
+  .ship .deck { fill: #b3bdcb; }
+  .ship .dk { fill: #47546a; }
+  .ship .ln { fill: none; stroke: #e8edf3; stroke-width: .35; stroke-dasharray: 1.6 1.1; }
+  .ship.sub .hull { fill: #56657a; }
+  .ship.sunk .hull { fill: #5c2620; stroke: #1a0907; }
+  .ship.sunk .deck { fill: #7a3a30; }
+  .ship.sunk .dk { fill: #2a1210; }
+  .ship.sunk .ln { stroke: #a8665a; }
+  .mk-miss { fill: none; stroke: #cfe3f2; stroke-width: .7; }
+  .mk-miss-dot { fill: #cfe3f2; }
+  .mk-hit { fill: #ff7b3a; stroke: #fff2c4; stroke-width: .3; }
+  .mk-hit-core { fill: #ffe066; }
+  .mk-last { fill: none; stroke: #ffd166; stroke-width: .9; }
+  #msg { height: 1.6em; font-size: 18px; font-weight: bold; margin: 8px 0 4px; text-align: center; }
+  #msg.hit { color: #e85d3f; } #msg.miss { color: #cfe3f2; } #msg.win { color: #7ab648; }
+  #lower { display: flex; gap: 12px; align-items: flex-start; justify-content: center; margin-top: 6px; }
+  #lower .lbl { font-size: 11px; color: #888; margin-bottom: 3px; }
+  #fleet { font-size: 12px; line-height: 1.6; color: #ccc; min-width: 110px; }
+  #fleet .gone { color: #555; text-decoration: line-through; }
+  #fleet svg { height: 12px; vertical-align: middle; margin-left: 4px; }
+  #controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: auto; padding-top: 10px; max-width: 520px; }
+  #controls button, .screen button { padding: 12px 18px; font: bold 15px monospace; border: none; border-radius: 6px;
+                                     background: #2a3a4f; color: #eee; border: 1px solid #456; }
+  #controls button.go, .screen button { background: #ffd166; color: #222; border-color: #ffd166; }
+  #controls button:disabled { opacity: .35; }
+  .screen { position: fixed; inset: 0; background: #0b1622; z-index: 500; display: none;
+            flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
+  .screen.show { display: flex; }
+  .screen h1 { font-size: 30px; letter-spacing: 5px; color: #ffd166; margin-bottom: 6px; text-align: center; }
+  .screen p { color: #aaa; font-size: 13px; text-align: center; max-width: 300px; line-height: 1.5; }
+  .screen button { width: 240px; padding: 14px; font-size: 16px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<button class="menu-btn" onclick="window.location.href='../'">⊞ Menu</button>
+<div class="screen show" id="menu">
+  <h1>BATTLESHIPS</h1>
+  <p>Two players, one phone. Each of you hides a fleet, then take turns firing at the other's waters. Sink all five ships to win.</p>
+  <button id="startBtn">NEW GAME</button>
+</div>
+<div class="screen" id="cover">
+  <h1 id="coverTitle">PLAYER 1</h1>
+  <p id="coverText"></p>
+  <button id="coverBtn">READY</button>
+</div>
+<div id="head"></div>
+<div id="sub"></div>
+<div id="big" class="grid"></div>
+<div id="msg"></div>
+<div id="lower">
+  <div id="smallWrap"><div class="lbl">YOUR FLEET</div><div id="small" class="grid"></div></div>
+  <div><div class="lbl">ENEMY SHIPS</div><div id="fleet"></div></div>
+</div>
+<div id="controls"></div>
+<script>
+'use strict';
+
+const N = 10;
+const FLEET = [['Carrier', 5], ['Battleship', 4], ['Cruiser', 3], ['Submarine', 3], ['Destroyer', 2]];
+const $ = id => document.getElementById(id);
+
+let players, cur, phase, horiz, placing, lastShot;
+
+function emptyPlayer() {
+  return { grid: new Array(N * N).fill(-1), ships: FLEET.map(() => null), shots: new Array(N * N).fill(0) };
+}
+// shots on a player's board: 0 none, 1 miss, 2 hit
+
+function cellsFor(start, len, h) {
+  const r = Math.floor(start / N), c = start % N;
+  if (h ? c + len > N : r + len > N) return null;
+  const out = [];
+  for (let i = 0; i < len; i++) out.push(h ? start + i : start + i * N);
+  return out;
+}
+function canPlace(p, cells) { return cells && cells.every(i => p.grid[i] === -1); }
+function place(p, k, cells) { p.ships[k] = cells; cells.forEach(i => p.grid[i] = k); }
+function unplace(p, k) { p.ships[k].forEach(i => p.grid[i] = -1); p.ships[k] = null; }
+function nextUnplaced(p) { return p.ships.findIndex(s => !s); }
+
+function shuffle(p) {
+  p.grid.fill(-1); p.ships = FLEET.map(() => null);
+  FLEET.forEach(([, len], k) => {
+    for (;;) {
+      const cells = cellsFor(Math.floor(Math.random() * N * N), len, Math.random() < .5);
+      if (canPlace(p, cells)) { place(p, k, cells); break; }
+    }
+  });
+}
+const isSunk = (p, k) => p.ships[k].every(i => p.shots[i] === 2);
+const allSunk = p => p.ships.every((_, k) => isSunk(p, k));
+
+function makeGrid(el, onTap) {
+  el.innerHTML = '';
+  el.cells = [];
+  for (let i = 0; i < N * N; i++) {
+    const d = document.createElement('div');
+    if (onTap) d.onclick = () => onTap(i);
+    el.appendChild(d); el.cells.push(d);
+  }
+  el.insertAdjacentHTML('beforeend', '<svg class="layer" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>');
+  el.layer = el.lastElementChild;
+}
+
+// Ship silhouettes, drawn horizontally with the bow to the right: x 0..len*10, y 0..10.
+const turret = (x, dir) => `<rect class="dk" x="${dir > 0 ? x : x - 5}" y="4.55" width="5" height=".9" rx=".3"/>` +
+                           `<circle class="dk" cx="${x}" cy="5" r="1.7"/><circle class="deck" cx="${x}" cy="5" r=".6"/>`;
+const SHAPES = [
+  // Carrier: flat flight deck, island on the starboard edge, runway markings
+  `<path class="hull" d="M1,1.6 H41 L48.4,4 V6 L41,8.4 H1 Z"/>
+   <path class="ln" d="M3,5 H44"/><path class="ln" d="M6,7.2 L26,3"/>
+   <rect class="dk" x="27" y="6.5" width="9" height="2.3" rx=".5"/><rect class="deck" x="30" y="7" width="2.4" height="1.3"/>`,
+  // Battleship: pointed bow, two forward turrets, one aft, bridge + funnel
+  `<path class="hull" d="M1,3.6 Q1,2 4,2 H30 Q36.5,2.4 38.8,5 Q36.5,7.6 30,8 H4 Q1,8 1,6.4 Z"/>
+   <rect class="deck" x="13" y="3.3" width="10" height="3.4" rx=".8"/>
+   <rect class="dk" x="19" y="3.9" width="2.6" height="2.2" rx=".4"/><circle class="dk" cx="15.5" cy="5" r="1"/>
+   ${turret(27, 1)}${turret(32.5, 1)}${turret(8, -1)}`,
+  // Cruiser
+  `<path class="hull" d="M1,4 Q1,2.6 4,2.6 H21 Q26.8,2.9 28.8,5 Q26.8,7.1 21,7.4 H4 Q1,7.4 1,6 Z"/>
+   <rect class="deck" x="9.5" y="3.7" width="8.5" height="2.6" rx=".7"/><circle class="dk" cx="12" cy="5" r=".9"/>
+   ${turret(22, 1)}${turret(6, -1)}`,
+  // Submarine: cigar hull, sail, tail planes
+  `<path class="dk" d="M1,2.6 L3.4,4.3 V5.7 L1,7.4 Z"/>
+   <path class="hull" d="M2,5 Q2,3.1 6,3.1 H23 Q28.8,3.3 28.8,5 Q28.8,6.7 23,6.9 H6 Q2,6.9 2,5 Z"/>
+   <rect class="dk" x="15" y="4" width="5.5" height="2" rx="1"/><path class="ln" d="M6,5 H14 M22,5 H26"/>`,
+  // Destroyer: slim hull, bridge, one turret
+  `<path class="hull" d="M1,4.1 Q1,3.1 3,3.1 H13 Q17.4,3.4 18.8,5 Q17.4,6.6 13,6.9 H3 Q1,6.9 1,5.9 Z"/>
+   <rect class="deck" x="6" y="4" width="5" height="2" rx=".5"/><circle class="dk" cx="4.3" cy="5" r=".75"/>
+   ${turret(14, 1)}`,
+];
+function shipG(k, cells, sunk) {
+  const r = Math.floor(cells[0] / N), c = cells[0] % N;
+  const h = cells[1] - cells[0] === 1;
+  const tf = h ? `translate(${c * 10},${r * 10})` : `translate(${c * 10 + 10},${r * 10}) rotate(90)`;
+  return `<g class="ship${k === 3 ? ' sub' : ''}${sunk ? ' sunk' : ''}" transform="${tf}">` +
+         `<g transform="matrix(1,0,0,1.25,0,-1.25)">${SHAPES[k]}</g></g>`;
+}
+function burst(cx, cy, z) {
+  let pts = '';
+  for (let j = 0; j < 16; j++) {
+    const a = j * Math.PI / 8, rr = (j % 2 ? 1.7 : 3.6) * z;
+    pts += `${(cx + rr * Math.cos(a)).toFixed(2)},${(cy + rr * Math.sin(a)).toFixed(2)} `;
+  }
+  return `<polygon class="mk-hit" points="${pts}"/><circle class="mk-hit-core" cx="${cx}" cy="${cy}" r="${1.2 * z}"/>`;
+}
+// which: 'all' ships, or only 'sunk' ones (enemy waters)
+function drawLayer(el, p, which, showShots) {
+  let s = '';
+  p.ships.forEach((cells, k) => {
+    if (!cells) return;
+    const sunk = showShots && isSunk(p, k);
+    if (which === 'all' || sunk) s += shipG(k, cells, sunk);
+  });
+  if (showShots) for (let i = 0; i < N * N; i++) {
+    const cx = (i % N) * 10 + 4.7, cy = Math.floor(i / N) * 10 + 4.7;
+    if (p.shots[i] === 1) s += `<circle class="mk-miss" cx="${cx}" cy="${cy}" r="2.4"/><circle class="mk-miss-dot" cx="${cx}" cy="${cy}" r=".9"/>`;
+    else if (p.shots[i] === 2) s += burst(cx, cy, isSunk(p, p.grid[i]) ? .55 : 1);  // embers on wrecks
+  }
+  el.layer.innerHTML = s;
+}
+const shipIcon = k => `<svg viewBox="0 0 ${FLEET[k][1] * 10} 10" width="${FLEET[k][1] * 12}">${shipG(k, [0, 1], false)}</svg>`;
+makeGrid($('big'), i => tap(i));
+makeGrid($('small'));
+
+function paintOwn(el, p, showShots) {
+  el.cells.forEach(d => d.className = '');
+  drawLayer(el, p, 'all', showShots);
+  if (showShots && lastShot >= 0) {
+    el.layer.insertAdjacentHTML('beforeend',
+      `<rect class="mk-last" x="${(lastShot % N) * 10 + .2}" y="${Math.floor(lastShot / N) * 10 + .2}" width="9" height="9" rx="1"/>`);
+  }
+}
+function paintTarget(el, p, reveal) {
+  el.cells.forEach((d, i) => d.className = p.shots[i] ? 'shot' : '');
+  drawLayer(el, p, reveal ? 'all' : 'sunk', true);
+}
+function paintFleet(p) {
+  $('fleet').innerHTML = FLEET.map(([name], k) =>
+    `<div class="${isSunk(p, k) ? 'gone' : ''}">${name}${shipIcon(k)}</div>`).join('');
+}
+function setControls(btns) {
+  const c = $('controls'); c.innerHTML = '';
+  for (const [label, fn, cls, disabled] of btns) {
+    const b = document.createElement('button');
+    b.textContent = label; b.onclick = fn;
+    if (cls) b.className = cls;
+    b.disabled = !!disabled;
+    c.appendChild(b);
+  }
+}
+function msg(text, cls) { $('msg').textContent = text; $('msg').className = cls || ''; }
+
+function cover(title, text, btn, then) {
+  $('coverTitle').textContent = title;
+  $('coverText').textContent = text;
+  $('coverBtn').textContent = btn;
+  $('coverBtn').onclick = () => { $('cover').classList.remove('show'); then(); };
+  $('cover').classList.add('show');
+}
+
+// ---- Placement ----
+function startPlacement(p) {
+  cur = p; phase = 'place'; horiz = true; placing = 0;
+  cover(`PLAYER ${p + 1}`, `Hide your fleet. Player ${2 - p}, look away!`, `I'M PLAYER ${p + 1}`, renderPlace);
+}
+function renderPlace() {
+  const p = players[cur];
+  placing = nextUnplaced(p);
+  $('head').textContent = `PLAYER ${cur + 1}`;
+  $('sub').textContent = placing >= 0
+    ? `Tap to place ${FLEET[placing][0]} (${FLEET[placing][1]}) · tap a ship to move it`
+    : 'Fleet ready · tap a ship to move it';
+  $('big').className = 'grid fire';
+  $('lower').classList.add('hidden');
+  paintOwn($('big'), p, false);
+  msg('');
+  setControls([
+    [horiz ? 'ROTATE ↔' : 'ROTATE ↕', () => { horiz = !horiz; renderPlace(); }],
+    ['SHUFFLE', () => { shuffle(p); renderPlace(); }],
+    ['CLEAR', () => { players[cur] = emptyPlayer(); renderPlace(); }],
+    ['READY', donePlacing, 'go', placing >= 0],
+  ]);
+}
+function donePlacing() {
+  if (cur === 0) startPlacement(1);
+  else { lastShot = -1; handover(0); }
+}
+
+// ---- Turns ----
+function handover(p) {
+  cur = p; phase = 'cover';
+  const note = lastShot >= 0
+    ? `Player ${2 - p} fired at you — ${players[p].shots[lastShot] === 2 ? 'HIT' : 'miss'}.`
+    : 'Battle stations!';
+  cover(`PLAYER ${p + 1}`, `Pass the phone to Player ${p + 1}. ${note}`, `I'M PLAYER ${p + 1}`, renderTurn);
+}
+function renderTurn() {
+  phase = 'aim';
+  const me = players[cur], foe = players[1 - cur];
+  $('head').textContent = `PLAYER ${cur + 1}`;
+  $('sub').textContent = 'ENEMY WATERS · tap to fire';
+  $('big').className = 'grid fire';
+  $('lower').classList.remove('hidden');
+  paintTarget($('big'), foe);
+  paintOwn($('small'), me, true);
+  paintFleet(foe);
+  msg('');
+  setControls([]);
+}
+function fire(i) {
+  const foe = players[1 - cur];
+  if (foe.shots[i]) return;
+  const k = foe.grid[i];
+  foe.shots[i] = k >= 0 ? 2 : 1;
+  lastShot = i;
+  phase = 'shot';
+  $('big').className = 'grid';
+  paintTarget($('big'), foe);
+  paintFleet(foe);
+  if (k < 0) msg('MISS', 'miss');
+  else if (allSunk(foe)) return win();
+  else if (isSunk(foe, k)) msg(`HIT — ${FLEET[k][0]} sunk!`, 'hit');
+  else msg('HIT!', 'hit');
+  $('sub').textContent = 'ENEMY WATERS';
+  setControls([['END TURN', () => handover(1 - cur), 'go']]);
+}
+function win() {
+  phase = 'over';
+  msg(`PLAYER ${cur + 1} WINS!`, 'win');
+  $('sub').textContent = 'All enemy ships sunk';
+  // reveal the loser's fleet on the big board too
+  paintTarget($('big'), players[1 - cur], true);
+  setControls([['NEW GAME', newGame, 'go']]);
+}
+
+function tap(i) {
+  if (phase === 'place') {
+    const p = players[cur];
+    if (p.grid[i] >= 0) { unplace(p, p.grid[i]); return renderPlace(); }
+    if (placing < 0) return;
+    const cells = cellsFor(i, FLEET[placing][1], horiz);
+    if (canPlace(p, cells)) { place(p, placing, cells); renderPlace(); }
+    else {
+      // flash the clash briefly
+      (cells || [i]).forEach(j => $('big').cells[j].classList.add('bad'));
+      $('big').classList.add('flash');
+      setTimeout(renderPlace, 250);
+    }
+  } else if (phase === 'aim') fire(i);
+}
+
+function newGame() {
+  players = [emptyPlayer(), emptyPlayer()];
+  $('menu').classList.remove('show');
+  startPlacement(0);
+}
+$('startBtn').onclick = newGame;
+</script>
+</body>
+</html>

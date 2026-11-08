@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>CITY SIEGE</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: #0b1030; color: #eee; font-family: monospace; overflow: hidden;
+         user-select: none; -webkit-user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
+  .menu-btn:active { background: rgba(255,255,255,0.2); }
+  .hud { position: fixed; top: 12px; left: 12px; font-size: 12px; line-height: 1.6; color: #aaa; pointer-events: none; }
+  .hud b { color: #ffd166; }
+  #bar { width: 150px; height: 8px; background: rgba(255,255,255,.15); border-radius: 4px; position: relative; margin-top: 4px; }
+  #fill { height: 100%; width: 0; background: #e85d3f; border-radius: 4px; transition: width .2s; }
+  #fill.ok { background: #7ab648; }
+  #mark { position: absolute; top: -3px; width: 2px; height: 14px; background: #fff; }
+  .screen { position: fixed; inset: 0; background: rgba(11,16,48,.92); z-index: 500; display: none;
+            flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
+  .screen.show { display: flex; }
+  .screen h1 { font-size: 32px; letter-spacing: 5px; color: #ffd166; margin-bottom: 6px; text-align: center; }
+  .screen p { color: #aaa; font-size: 13px; text-align: center; max-width: 320px; line-height: 1.5; }
+  .screen p b { color: #ffd166; }
+  .screen button { width: 240px; padding: 14px; font: bold 16px monospace; border: none; border-radius: 6px;
+                   background: #ffd166; color: #222; }
+</style>
+</head>
+<body>
+<button class="menu-btn" onclick="window.location.href='../'">⊞ Menu</button>
+<canvas id="c"></canvas>
+<div class="hud">
+  LEVEL <b id="lvl">1</b> · SCORE <b id="score">0</b><br>
+  MISSILES <b id="ammo">6</b>
+  <div id="bar"><div id="fill"></div><div id="mark"></div></div>
+</div>
+<div class="screen show" id="menu">
+  <h1>CITY SIEGE</h1>
+  <p>Drag back and let go to fire. Knock out a tower's base and everything above it comes crashing down. <b>Gold</b> blocks are worth 10×.</p>
+  <p>Destroy the target share of the city (the white line) before your missiles run out.</p>
+  <button id="playBtn">PLAY</button>
+  <p>BEST <b id="best">0</b></p>
+</div>
+<div class="screen" id="over">
+  <h1 id="overTitle"></h1>
+  <p id="overText"></p>
+  <button id="overBtn"></button>
+</div>
+<script>
+'use strict';
+
+const CS = 14;            // block size (world units)
+const GRAV = 300;         // world units / s²
+const VMAX = 460;         // max launch speed
+const BLAST = 2.3 * CS;   // explosion radius
+const SHATTER = 3;        // a block that falls this many rows breaks
+const MISSILES = 6;
+const LX = 30;            // launcher x
+const PALETTE = ['#4a5a7a', '#5b4a6e', '#3f6b6b', '#6e5a4a', '#4f4f63', '#5d6b48', '#6b3f4f'];
+
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+
+let scale, VW, VH, GY, cityX0;
+let grid, COLS, ROWS, total, destroyed;
+let level, score, ammo, state;     // state: menu | aim | flying | settling | over
+let missile, drag, particles, flashes, popups, shake, shotPts, shotAt;
+let best = +(localStorage.getItem('siege-best') || 0);
+$('best').textContent = best;
+
+const stars = Array.from({ length: 70 }, () => [Math.random(), Math.random() * .7, Math.random() * 1.2 + .3]);
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = innerWidth, h = innerHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  scale = Math.min(w / 480, h / 300);
+  VW = w / scale; VH = h / scale;
+  GY = VH - 30;
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+  if (grid) cityX0 = VW - 12 - COLS * CS;
+}
+addEventListener('resize', resize);
+resize();
+
+const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+
+// ---- City ----
+function buildCity() {
+  COLS = Math.max(10, Math.floor((VW * .55 - 12) / CS));
+  ROWS = Math.max(6, Math.min(24, Math.floor((GY - 70) / CS)));
+  cityX0 = VW - 12 - COLS * CS;
+  grid = Array.from({ length: COLS }, () => new Array(ROWS).fill(null));
+  total = 0; destroyed = 0;
+  const lo = Math.max(3, Math.round(ROWS * (.25 + level * .03))), hi = ROWS;
+  let c = 0;
+  while (c < COLS) {
+    const w = Math.min(rand(2, 4), COLS - c);
+    const h = rand(Math.min(lo, hi), hi);
+    const col = PALETTE[rand(0, PALETTE.length - 1)];
+    for (let i = c; i < c + w; i++)
+      for (let r = 0; r < h; r++) {
+        grid[i][r] = { col, lit: Math.random() < .35, gold: Math.random() < .04, fall: 0, moved: 0 };
+        total++;
+      }
+    c += w;
+    if (Math.random() < .3) c++;   // alley
+  }
+}
+const target = () => Math.min(.5 + (level - 1) * .05, .8);
+
+// ---- Game flow ----
+function newGame() { level = 1; score = 0; startLevel(); }
+function startLevel() {
+  ammo = MISSILES; missile = null; drag = null;
+  particles = []; flashes = []; popups = []; shake = 0;
+  buildCity();
+  state = 'aim';
+  hud();
+  $('menu').classList.remove('show');
+  $('over').classList.remove('show');
+}
+function hud() {
+  $('lvl').textContent = level;
+  $('score').textContent = score;
+  $('ammo').textContent = ammo;
+  const pct = destroyed / total;
+  $('fill').style.width = Math.min(100, pct * 100) + '%';
+  $('fill').className = pct >= target() ? 'ok' : '';
+  $('mark').style.left = target() * 100 + '%';
+}
+function checkEnd() {
+  const pct = destroyed / total;
+  if (pct >= target()) {
+    const bonus = ammo * 100;
+    score += bonus; hud();
+    showOver('LEVEL ' + level + ' CLEAR', `${Math.round(pct * 100)}% destroyed` + (bonus ? ` · +${bonus} for unused missiles` : ''), 'NEXT LEVEL',
+      () => { level++; startLevel(); });
+  } else if (ammo === 0) {
+    if (score > best) { best = score; localStorage.setItem('siege-best', best); $('best').textContent = best; }
+    showOver('OUT OF MISSILES', `${Math.round(pct * 100)}% of the city down — needed ${Math.round(target() * 100)}%.<br>Score <b>${score}</b> · Best <b>${best}</b>`, 'PLAY AGAIN', newGame);
+  } else state = 'aim';
+}
+function showOver(title, html, btn, fn) {
+  state = 'over';
+  $('overTitle').textContent = title;
+  $('overText').innerHTML = html;
+  $('overBtn').textContent = btn;
+  $('overBtn').onclick = fn;
+  setTimeout(() => $('over').classList.add('show'), 600);
+}
+
+// ---- Aiming ----
+const LY = () => GY - 10;
+function toWorld(e) { return { x: e.clientX / scale, y: e.clientY / scale, px: e.clientX, py: e.clientY }; }
+function launchVel() {
+  if (!drag) return null;
+  let vx = (drag.sx - drag.cx) * (VMAX / 160), vy = (drag.sy - drag.cy) * (VMAX / 160);
+  const s = Math.hypot(vx, vy);
+  if (s < 40) return null;
+  if (s > VMAX) { vx *= VMAX / s; vy *= VMAX / s; }
+  return { vx, vy };
+}
+cv.addEventListener('pointerdown', e => {
+  if (state !== 'aim') return;
+  drag = { sx: e.clientX, sy: e.clientY, cx: e.clientX, cy: e.clientY };
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => { if (drag) { drag.cx = e.clientX; drag.cy = e.clientY; } });
+cv.addEventListener('pointerup', () => {
+  const v = launchVel();
+  drag = null;
+  if (!v || state !== 'aim') return;
+  missile = { x: LX, y: LY(), vx: v.vx, vy: v.vy, t: 0 };
+  ammo--; shotPts = 0; shotAt = null;
+  state = 'flying';
+  hud();
+});
+cv.addEventListener('pointercancel', () => { drag = null; });
+
+// ---- Simulation ----
+function blockAt(x, y) {
+  const c = Math.floor((x - cityX0) / CS), r = Math.floor((GY - y) / CS);
+  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return null;
+  return grid[c][r];
+}
+function kill(c, r) {
+  const b = grid[c][r];
+  grid[c][r] = null;
+  destroyed++;
+  const pts = b.gold ? 100 : 10;
+  score += pts; shotPts += pts;
+  const x = cityX0 + c * CS + CS / 2, y = GY - r * CS - CS / 2;
+  for (let i = 0; i < 5; i++)
+    particles.push({ x, y, vx: (Math.random() - .5) * 140, vy: -Math.random() * 120, life: .8 + Math.random() * .5,
+                     col: b.gold ? '#ffd166' : b.col, size: 2 + Math.random() * 3 });
+}
+function explode(x, y) {
+  shotAt = { x, y };
+  for (let c = 0; c < COLS; c++)
+    for (let r = 0; r < ROWS; r++) {
+      if (!grid[c][r]) continue;
+      const bx = cityX0 + c * CS + CS / 2, by = GY - r * CS - CS / 2;
+      if (Math.hypot(bx - x, by - y) <= BLAST) kill(c, r);
+    }
+  flashes.push({ x, y, t: 0 });
+  for (let i = 0; i < 18; i++) {
+    const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .5 + Math.random() * .4,
+                     col: Math.random() < .5 ? '#ffb347' : '#ff6b3d', size: 2 + Math.random() * 3, fire: true });
+  }
+  shake = 6;
+  missile = null;
+  state = 'settling';
+  settleTimer = 0; tickNo = 0;
+  hud();
+}
+
+let settleTimer = 0, tickNo = 0;
+// One gravity step: every unsupported block drops a row; landed blocks that fell far enough shatter.
+function settleTick() {
+  tickNo++;
+  let active = false;
+  for (let c = 0; c < COLS; c++)
+    for (let r = 1; r < ROWS; r++) {
+      const b = grid[c][r];
+      if (b && !grid[c][r - 1]) {
+        grid[c][r - 1] = b; grid[c][r] = null;
+        b.fall++; b.moved = tickNo; active = true;
+      }
+    }
+  for (let c = 0; c < COLS; c++)
+    for (let r = 0; r < ROWS; r++) {
+      const b = grid[c][r];
+      if (b && b.fall && b.moved !== tickNo) {
+        if (b.fall >= SHATTER) { kill(c, r); shake = Math.max(shake, 3); active = true; }
+        else b.fall = 0;
+      }
+    }
+  if (!active) {
+    if (shotPts) popups.push({ x: shotAt.x, y: shotAt.y - 10, text: '+' + shotPts, t: 0 });
+    hud();
+    checkEnd();
+  }
+}
+
+function update(dt) {
+  if (missile) {
+    const steps = 4;
+    for (let i = 0; i < steps && missile; i++) {
+      const h = dt / steps;
+      missile.vy += GRAV * h;
+      missile.x += missile.vx * h;
+      missile.y += missile.vy * h;
+      missile.t += h;
+      if (missile.y >= GY) explode(missile.x, GY);
+      else if (blockAt(missile.x, missile.y)) explode(missile.x, missile.y);
+      else if (missile.x > VW + 40 || missile.x < -40 || missile.t > 8) {
+        missile = null; shotPts = 0; hud(); checkEnd();
+      }
+    }
+    if (missile && Math.random() < .8)
+      particles.push({ x: missile.x, y: missile.y, vx: (Math.random() - .5) * 10, vy: -10, life: .6,
+                       col: 'rgba(200,200,220,.5)', size: 2.5, smoke: true });
+  }
+  if (state === 'settling') {
+    settleTimer += dt;
+    while (settleTimer > .045 && state === 'settling') { settleTimer -= .045; settleTick(); }
+  }
+  for (const p of particles) {
+    p.life -= dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (!p.smoke) p.vy += GRAV * .8 * dt;
+    if (p.y > GY && !p.smoke) { p.y = GY; p.vy *= -.3; p.vx *= .6; }
+  }
+  particles = particles.filter(p => p.life > 0);
+  for (const f of flashes) f.t += dt;
+  flashes = flashes.filter(f => f.t < .35);
+  for (const p of popups) p.t += dt;
+  popups = popups.filter(p => p.t < 1.2);
+  shake = Math.max(0, shake - dt * 25);
+}
+
+// ---- Drawing ----
+function draw() {
+  ctx.save();
+  if (shake) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+  const sky = ctx.createLinearGradient(0, 0, 0, GY);
+  sky.addColorStop(0, '#0b1030'); sky.addColorStop(1, '#3d2b5a');
+  ctx.fillStyle = sky; ctx.fillRect(-10, -10, VW + 20, GY + 10);
+  ctx.fillStyle = '#fff';
+  for (const [sx, sy, s] of stars) { ctx.globalAlpha = .3 + s * .4; ctx.fillRect(sx * VW, sy * GY, s, s); }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#f2e9c9';
+  ctx.beginPath(); ctx.arc(VW * .3, GY * .2, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2b2635'; ctx.fillRect(-10, GY, VW + 20, VH - GY + 10);
+  ctx.fillStyle = '#4a4058'; ctx.fillRect(-10, GY, VW + 20, 2);
+
+  // city
+  if (grid) for (let c = 0; c < COLS; c++)
+    for (let r = 0; r < ROWS; r++) {
+      const b = grid[c][r];
+      if (!b) continue;
+      const x = cityX0 + c * CS, y = GY - (r + 1) * CS;
+      ctx.fillStyle = b.gold ? '#e8b130' : b.col;
+      ctx.fillRect(x, y, CS, CS);
+      ctx.fillStyle = 'rgba(0,0,0,.25)';
+      ctx.fillRect(x, y + CS - 1, CS, 1); ctx.fillRect(x + CS - 1, y, 1, CS);
+      if (b.gold) { ctx.fillStyle = '#fff3c4'; ctx.fillRect(x + 3, y + 3, 4, 2); }
+      else { ctx.fillStyle = b.lit ? '#ffe28a' : 'rgba(0,0,0,.35)'; ctx.fillRect(x + 4, y + 4, 6, 5); }
+    }
+
+  // launcher
+  const v = launchVel();
+  const ang = v ? Math.atan2(v.vy, v.vx) : -Math.PI / 4;
+  ctx.save();
+  ctx.translate(LX, LY());
+  ctx.rotate(ang);
+  ctx.fillStyle = '#9aa5b8'; ctx.fillRect(0, -3, 18, 6);
+  ctx.restore();
+  ctx.fillStyle = '#5d6b7e'; ctx.fillRect(LX - 10, GY - 10, 20, 10);
+  ctx.beginPath(); ctx.arc(LX, LY(), 6, 0, Math.PI * 2); ctx.fill();
+
+  // trajectory preview
+  if (v && state === 'aim') {
+    let x = LX, y = LY(), vx = v.vx, vy = v.vy;
+    ctx.fillStyle = 'rgba(255,255,255,.6)';
+    for (let i = 0; i < 30; i++) {
+      for (let k = 0; k < 3; k++) { vy += GRAV * .01; x += vx * .01; y += vy * .01; }
+      if (y > GY) break;
+      if (i % 2 === 0) ctx.fillRect(x - 1, y - 1, 2, 2);
+    }
+    ctx.font = 'bold 9px monospace'; ctx.fillStyle = '#ffd166';
+    ctx.fillText(Math.round(Math.hypot(v.vx, v.vy) / VMAX * 100) + '%', LX - 10, LY() - 16);
+  }
+
+  for (const p of particles) {
+    ctx.globalAlpha = Math.min(1, p.life * 2);
+    ctx.fillStyle = p.col;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+
+  if (missile) {
+    ctx.save();
+    ctx.translate(missile.x, missile.y);
+    ctx.rotate(Math.atan2(missile.vy, missile.vx));
+    ctx.fillStyle = '#e8e8e8'; ctx.fillRect(-6, -2, 10, 4);
+    ctx.fillStyle = '#e85d3f'; ctx.beginPath(); ctx.moveTo(4, -2); ctx.lineTo(8, 0); ctx.lineTo(4, 2); ctx.fill();
+    ctx.fillStyle = '#ffb347'; ctx.fillRect(-9, -1, 3, 2);
+    ctx.restore();
+  }
+
+  for (const f of flashes) {
+    const k = f.t / .35;
+    ctx.globalAlpha = 1 - k;
+    ctx.fillStyle = '#fff2c0';
+    ctx.beginPath(); ctx.arc(f.x, f.y, BLAST * (.4 + k * .8), 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
+  for (const p of popups) {
+    ctx.globalAlpha = 1 - p.t / 1.2;
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(p.text, p.x, p.y - p.t * 25);
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = 'left';
+  ctx.restore();
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.033, (now - last) / 1000);
+  last = now;
+  if (state && state !== 'menu') update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+state = 'menu';
+requestAnimationFrame(loop);
+
+$('playBtn').onclick = newGame;
+</script>
+</body>
+</html>
