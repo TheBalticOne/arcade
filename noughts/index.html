@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>NOUGHTS &amp; CROSSES</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: #14121f; color: #eee; font-family: monospace; overflow: hidden;
+         display: flex; flex-direction: column; align-items: center; justify-content: center;
+         padding: 52px 12px calc(16px + env(safe-area-inset-bottom)); user-select: none;
+         -webkit-user-select: none; touch-action: manipulation; }
+  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
+  .menu-btn:active { background: rgba(255,255,255,0.2); }
+  #score { display: flex; gap: 18px; font-size: 15px; font-weight: bold; margin-bottom: 14px; }
+  #score .x { color: #ff6b8b; } #score .o { color: #4ecdc4; } #score .d { color: #888; }
+  #msg { height: 1.6em; font-size: 20px; font-weight: bold; margin-bottom: 14px; text-align: center; }
+  #board { width: min(90vw, calc(100svh - 280px)); max-width: 460px; aspect-ratio: 1; position: relative;
+           display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 8px; background: #3a3555;
+           border-radius: 10px; padding: 8px; }
+  .cell { background: #14121f; border-radius: 6px; cursor: pointer; display: flex; align-items: center;
+          justify-content: center; }
+  .cell:not(.taken):active { background: #221f33; }
+  .cell svg { width: 70%; height: 70%; }
+  .cell.win { background: #2b2640; }
+  .mark-x line { stroke: #ff6b8b; stroke-width: 12; stroke-linecap: round;
+                 stroke-dasharray: 100; stroke-dashoffset: 100; animation: draw .18s ease-out forwards; }
+  .mark-x line + line { animation-delay: .12s; }
+  .mark-o circle { fill: none; stroke: #4ecdc4; stroke-width: 11; stroke-dasharray: 230;
+                   stroke-dashoffset: 230; animation: draw .3s ease-out forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  #controls { display: flex; gap: 10px; margin-top: 20px; }
+  button.btn { padding: 12px 18px; font: bold 15px monospace; border-radius: 6px;
+               background: #2a2640; color: #eee; border: 1px solid #4a4466; }
+  button.go, .screen button { background: #ffd166; color: #222; border: 1px solid #ffd166; }
+  .screen { position: fixed; inset: 0; background: #14121f; z-index: 500; display: none;
+            flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
+  .screen.show { display: flex; }
+  .screen h1 { font-size: clamp(22px, 7.5vw, 30px); line-height: 1.3; letter-spacing: 4px; color: #ffd166; margin-bottom: 6px; text-align: center; }
+  .screen h1 .x { color: #ff6b8b; } .screen h1 .o { color: #4ecdc4; }
+  .screen p { color: #aaa; font-size: 13px; text-align: center; max-width: 300px; line-height: 1.5; }
+  .screen button { width: 240px; padding: 14px; font: bold 16px monospace; border-radius: 6px; }
+</style>
+</head>
+<body>
+<button class="menu-btn" onclick="window.location.href='../'">⊞ Menu</button>
+<div class="screen show" id="menu">
+  <h1><span class="x">✕</span> NOUGHTS &amp;<br>CROSSES <span class="o">◯</span></h1>
+  <p>Get three in a row. Who goes first alternates each round.</p>
+  <button data-mode="2p">2 PLAYERS</button>
+  <button data-mode="easy">VS COMPUTER · EASY</button>
+  <button data-mode="hard">VS COMPUTER · HARD</button>
+</div>
+<div id="score"></div>
+<div id="msg"></div>
+<div id="board"></div>
+<div id="controls">
+  <button class="btn go" id="againBtn">NEXT ROUND</button>
+  <button class="btn" id="modeBtn">CHANGE MODE</button>
+</div>
+<script>
+const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const SVG_X = '<svg viewBox="0 0 100 100" class="mark-x"><line x1="18" y1="18" x2="82" y2="82"/><line x1="82" y1="18" x2="18" y2="82"/></svg>';
+const SVG_O = '<svg viewBox="0 0 100 100" class="mark-o"><circle cx="50" cy="50" r="34"/></svg>';
+
+const boardEl = document.getElementById('board');
+const msgEl = document.getElementById('msg');
+const scoreEl = document.getElementById('score');
+const menu = document.getElementById('menu');
+
+let mode = '2p';            // '2p' | 'easy' | 'hard'
+let board, turn, over, starter = 'X', busy = false, cpuTimer;
+let score = { X: 0, O: 0, D: 0 };
+const cells = [];
+
+for (let i = 0; i < 9; i++) {
+  const c = document.createElement('div');
+  c.className = 'cell';
+  c.onclick = () => humanMove(i);
+  boardEl.appendChild(c);
+  cells.push(c);
+}
+
+function winner(b) {
+  for (const l of LINES) {
+    const [a, c, d] = l;
+    if (b[a] && b[a] === b[c] && b[a] === b[d]) return { who: b[a], line: l };
+  }
+  return b.every(Boolean) ? { who: 'D' } : null;
+}
+
+// Minimax: X/O score from the computer's (O's) point of view; prefer quicker wins.
+function minimax(b, player, depth) {
+  const w = winner(b);
+  if (w) return w.who === 'O' ? 10 - depth : w.who === 'X' ? depth - 10 : 0;
+  let best = player === 'O' ? -Infinity : Infinity;
+  for (let i = 0; i < 9; i++) {
+    if (b[i]) continue;
+    b[i] = player;
+    const s = minimax(b, player === 'O' ? 'X' : 'O', depth + 1);
+    b[i] = null;
+    best = player === 'O' ? Math.max(best, s) : Math.min(best, s);
+  }
+  return best;
+}
+
+function computerPick() {
+  const free = board.map((v, i) => v ? null : i).filter(i => i !== null);
+  if (mode === 'easy') {
+    // Easy: takes a win if it sees one, otherwise random.
+    for (const i of free) { board[i] = 'O'; const w = winner(board); board[i] = null; if (w && w.who === 'O') return i; }
+    return free[Math.floor(Math.random() * free.length)];
+  }
+  let best = -Infinity, picks = [];
+  for (const i of free) {
+    board[i] = 'O';
+    const s = minimax(board, 'X', 1);
+    board[i] = null;
+    if (s > best) { best = s; picks = [i]; } else if (s === best) picks.push(i);
+  }
+  return picks[Math.floor(Math.random() * picks.length)];
+}
+
+function place(i) {
+  board[i] = turn;
+  cells[i].innerHTML = turn === 'X' ? SVG_X : SVG_O;
+  cells[i].classList.add('taken');
+  const w = winner(board);
+  if (w) return finish(w);
+  turn = turn === 'X' ? 'O' : 'X';
+  status();
+}
+
+function humanMove(i) {
+  if (over || busy || board[i]) return;
+  if (mode !== '2p' && turn === 'O') return;
+  place(i);
+  maybeComputer();
+}
+
+function maybeComputer() {
+  if (over || mode === '2p' || turn !== 'O') return;
+  busy = true;
+  cpuTimer = setTimeout(() => { busy = false; if (!over) place(computerPick()); }, 450);
+}
+
+function finish(w) {
+  over = true;
+  score[w.who]++;
+  if (w.line) w.line.forEach(i => cells[i].classList.add('win'));
+  if (w.who === 'D') msgEl.textContent = "It's a draw";
+  else msgEl.textContent = (mode === '2p' ? w.who : (w.who === 'X' ? 'You' : 'Computer')) + (mode === '2p' || w.who === 'O' ? ' wins!' : ' win!');
+  msgEl.style.color = w.who === 'X' ? '#ff6b8b' : w.who === 'O' ? '#4ecdc4' : '#ccc';
+  drawScore();
+}
+
+function status() {
+  const name = mode === '2p' ? turn + "'s turn" : (turn === 'X' ? 'Your turn (✕)' : 'Computer thinking…');
+  msgEl.textContent = name;
+  msgEl.style.color = turn === 'X' ? '#ff6b8b' : '#4ecdc4';
+}
+
+function drawScore() {
+  const xs = mode === '2p' ? '✕' : 'You', os = mode === '2p' ? '◯' : 'CPU';
+  scoreEl.innerHTML = `<span class="x">${xs} ${score.X}</span><span class="d">Draw ${score.D}</span><span class="o">${os} ${score.O}</span>`;
+}
+
+function newRound() {
+  clearTimeout(cpuTimer);
+  busy = false;
+  board = Array(9).fill(null);
+  over = false;
+  turn = starter;
+  starter = starter === 'X' ? 'O' : 'X';
+  cells.forEach(c => { c.innerHTML = ''; c.className = 'cell'; });
+  drawScore();
+  status();
+  maybeComputer();
+}
+
+menu.querySelectorAll('button').forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  score = { X: 0, O: 0, D: 0 };
+  starter = 'X';
+  menu.classList.remove('show');
+  newRound();
+});
+document.getElementById('againBtn').onclick = newRound;
+document.getElementById('modeBtn').onclick = () => menu.classList.add('show');
+</script>
+</body>
+</html>
