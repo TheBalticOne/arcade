@@ -12,7 +12,7 @@ Then Share → Add to Home Screen. It appears as "Arcade" and launches without t
 
 ## Games
 
-Pong · UFO Dash · Chopper · Snake · Pac-Man · Racer · Solitaire · Wolf · Tilt · Hangman · Boggle · Word Search · Battleships · City Siege · Chess · Riddles · Draw & Guess · Colour by Numbers · Noughts & Crosses
+Pong · UFO Dash · Chopper · Snake · Pac-Man · Racer · Solitaire · Wolf · Tilt · Hangman · Boggle · Word Search · Battleships · Toy Topple · Chess · Riddles · Draw & Guess · Colour by Numbers · Noughts & Crosses
 
 Each lives in its own folder as `index.html` with a ⊞ button back to the launcher.
 `phagocyte.html` is also here but isn't on the launcher grid — reach it directly at
