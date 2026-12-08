@@ -12,20 +12,26 @@
   canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
   .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
   .menu-btn:active { background: rgba(255,255,255,0.2); }
-  .hud { position: fixed; top: 12px; left: 12px; font-size: 12px; line-height: 1.6; color: #aaa; pointer-events: none; }
+  /* Shared arcade HUD + overlay look (same block in chopper/ and ufo-dash/) */
+  .hud { position: fixed; top: 12px; left: 12px; font-size: 12px; line-height: 1.6; color: #aaa; pointer-events: none;
+         z-index: 400; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
   .hud b { color: #ffd166; }
+  .screen { position: fixed; inset: 0; background: rgba(11,16,48,.8); z-index: 500; display: none;
+            flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px;
+            text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  .screen.show { display: flex; }
+  .screen h1 { font-size: 32px; letter-spacing: 5px; color: #ffd166; margin-bottom: 6px; text-align: center; }
+  .screen p { color: #ccc; font-size: 13px; text-align: center; max-width: 320px; line-height: 1.5; }
+  .screen p b { color: #ffd166; }
+  .screen p b.red { color: #ff6b4a; }
+  .screen button, .screen .cta { width: 240px; padding: 14px; font: bold 16px monospace; border: none; border-radius: 6px;
+                   text-align: center; background: #ffd166; color: #222; text-shadow: none; }
   #bar { width: 150px; height: 8px; background: rgba(255,255,255,.15); border-radius: 4px; position: relative; margin-top: 4px; }
   #fill { height: 100%; width: 0; background: #e85d3f; border-radius: 4px; transition: width .2s; }
   #fill.ok { background: #7ab648; }
   #mark { position: absolute; top: -3px; width: 2px; height: 14px; background: #fff; }
-  .screen { position: fixed; inset: 0; background: rgba(11,16,48,.92); z-index: 500; display: none;
-            flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
-  .screen.show { display: flex; }
-  .screen h1 { font-size: 32px; letter-spacing: 5px; color: #ffd166; margin-bottom: 6px; text-align: center; }
-  .screen p { color: #aaa; font-size: 13px; text-align: center; max-width: 320px; line-height: 1.5; }
-  .screen p b { color: #ffd166; }
-  .screen button { width: 240px; padding: 14px; font: bold 16px monospace; border: none; border-radius: 6px;
-                   background: #ffd166; color: #222; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 14%; text-align: center; font-size: 12px; color: #ccc; pointer-events: none;
+          z-index: 400; text-shadow: 0 1px 2px rgba(0,0,0,.8); display: none; }
 </style>
 </head>
 <body>
@@ -36,9 +42,11 @@
   MISSILES <b id="ammo">6</b>
   <div id="bar"><div id="fill"></div><div id="mark"></div></div>
 </div>
+<div id="hint">DRAG BACK ANYWHERE · RELEASE TO FIRE</div>
 <div class="screen show" id="menu">
   <h1>CITY SIEGE</h1>
-  <p>Drag back and let go to fire. Knock out a tower's base and everything above it comes crashing down. <b>Gold</b> blocks are worth 10×.</p>
+  <p>Drag back and let go to fire. Blow a hole low in a tower and everything above it comes crashing down.</p>
+  <p><b>Gold</b> blocks are worth 10×. <b class="red">Red</b> blocks explode.</p>
   <p>Destroy the target share of the city (the white line) before your missiles run out.</p>
   <button id="playBtn">PLAY</button>
   <p>BEST <b id="best">0</b></p>
@@ -54,7 +62,8 @@
 const CS = 14;            // block size (world units)
 const GRAV = 300;         // world units / s²
 const VMAX = 460;         // max launch speed
-const BLAST = 2.3 * CS;   // explosion radius
+const BLAST = 2.3 * CS;   // missile explosion radius
+const TNT_BLAST = 1.9 * CS; // red-block explosion radius
 const SHATTER = 3;        // a block that falls this many rows breaks
 const MISSILES = 6;
 const LX = 30;            // launcher x
@@ -66,18 +75,21 @@ const $ = id => document.getElementById(id);
 
 let scale, VW, VH, GY, cityX0;
 let grid, COLS, ROWS, total, destroyed;
-let level, score, ammo, state;     // state: menu | aim | flying | settling | over
-let missile, drag, particles, flashes, popups, shake, shotPts, shotAt;
+let level = 1, score = 0, ammo = MISSILES, state = 'menu';   // state: menu | aim | flying | settling | over
+let missile = null, drag = null, particles = [], flashes = [], popups = [], fuses = [], shake = 0, shotPts = 0, shotAt = null;
 let best = +(localStorage.getItem('siege-best') || 0);
 $('best').textContent = best;
 
 const stars = Array.from({ length: 70 }, () => [Math.random(), Math.random() * .7, Math.random() * 1.2 + .3]);
+// Distant skyline silhouettes: [width, height as a fraction of ground height], two layers
+const skyline = [0, 1].map(() => Array.from({ length: 60 }, () => [12 + Math.random() * 22, Math.random()]));
 
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const w = innerWidth, h = innerHeight;
   cv.width = w * dpr; cv.height = h * dpr;
-  scale = Math.min(w / 480, h / 300);
+  // Portrait gets a narrower world so the blocks aren't tiny on a phone.
+  scale = Math.min(w / (h > w ? 380 : 480), h / 300);
   VW = w / scale; VH = h / scale;
   GY = VH - 30;
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
@@ -91,7 +103,7 @@ const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 // ---- City ----
 function buildCity() {
   COLS = Math.max(10, Math.floor((VW * .55 - 12) / CS));
-  ROWS = Math.max(6, Math.min(24, Math.floor((GY - 70) / CS)));
+  ROWS = Math.max(6, Math.min(40, Math.floor((GY - 70) / CS)));
   cityX0 = VW - 12 - COLS * CS;
   grid = Array.from({ length: COLS }, () => new Array(ROWS).fill(null));
   total = 0; destroyed = 0;
@@ -103,7 +115,8 @@ function buildCity() {
     const col = PALETTE[rand(0, PALETTE.length - 1)];
     for (let i = c; i < c + w; i++)
       for (let r = 0; r < h; r++) {
-        grid[i][r] = { col, lit: Math.random() < .35, gold: Math.random() < .04, fall: 0, moved: 0 };
+        const roll = Math.random();
+        grid[i][r] = { col, lit: Math.random() < .35, gold: roll < .04, tnt: roll > .965, fall: 0, moved: 0 };
         total++;
       }
     c += w;
@@ -116,7 +129,7 @@ const target = () => Math.min(.5 + (level - 1) * .05, .8);
 function newGame() { level = 1; score = 0; startLevel(); }
 function startLevel() {
   ammo = MISSILES; missile = null; drag = null;
-  particles = []; flashes = []; popups = []; shake = 0;
+  particles = []; flashes = []; popups = []; fuses = []; shake = 0;
   buildCity();
   state = 'aim';
   hud();
@@ -131,17 +144,19 @@ function hud() {
   $('fill').style.width = Math.min(100, pct * 100) + '%';
   $('fill').className = pct >= target() ? 'ok' : '';
   $('mark').style.left = target() * 100 + '%';
+  $('hint').style.display = (state === 'aim' && level === 1 && ammo === MISSILES) ? 'block' : 'none';
 }
 function checkEnd() {
   const pct = destroyed / total;
   if (pct >= target()) {
     const bonus = ammo * 100;
     score += bonus; hud();
-    showOver('LEVEL ' + level + ' CLEAR', `${Math.round(pct * 100)}% destroyed` + (bonus ? ` · +${bonus} for unused missiles` : ''), 'NEXT LEVEL',
+    showOver('LEVEL ' + level + ' CLEAR', `${Math.round(pct * 100)}% destroyed` + (bonus ? ` · <b>+${bonus}</b> for unused missiles` : ''), 'NEXT LEVEL',
       () => { level++; startLevel(); });
   } else if (ammo === 0) {
-    if (score > best) { best = score; localStorage.setItem('siege-best', best); $('best').textContent = best; }
-    showOver('OUT OF MISSILES', `${Math.round(pct * 100)}% of the city down — needed ${Math.round(target() * 100)}%.<br>Score <b>${score}</b> · Best <b>${best}</b>`, 'PLAY AGAIN', newGame);
+    const isBest = score > best;
+    if (isBest) { best = score; localStorage.setItem('siege-best', best); $('best').textContent = best; }
+    showOver('OUT OF MISSILES', (isBest ? '<b>NEW BEST!</b><br>' : '') + `${Math.round(pct * 100)}% of the city down — needed ${Math.round(target() * 100)}%.<br>Score <b>${score}</b> · Best <b>${best}</b>`, 'PLAY AGAIN', newGame);
   } else state = 'aim';
 }
 function showOver(title, html, btn, fn) {
@@ -155,7 +170,6 @@ function showOver(title, html, btn, fn) {
 
 // ---- Aiming ----
 const LY = () => GY - 10;
-function toWorld(e) { return { x: e.clientX / scale, y: e.clientY / scale, px: e.clientX, py: e.clientY }; }
 function launchVel() {
   if (!drag) return null;
   let vx = (drag.sx - drag.cx) * (VMAX / 160), vy = (drag.sy - drag.cy) * (VMAX / 160);
@@ -194,25 +208,29 @@ function kill(c, r) {
   const pts = b.gold ? 100 : 10;
   score += pts; shotPts += pts;
   const x = cityX0 + c * CS + CS / 2, y = GY - r * CS - CS / 2;
+  if (b.tnt) fuses.push({ x, y, t: .14 });   // goes off a beat later, so chains ripple
   for (let i = 0; i < 5; i++)
     particles.push({ x, y, vx: (Math.random() - .5) * 140, vy: -Math.random() * 120, life: .8 + Math.random() * .5,
-                     col: b.gold ? '#ffd166' : b.col, size: 2 + Math.random() * 3 });
+                     col: b.gold ? '#ffd166' : b.tnt ? '#ff6b4a' : b.col, size: 2 + Math.random() * 3 });
 }
-function explode(x, y) {
-  shotAt = { x, y };
+function blast(x, y, radius) {
   for (let c = 0; c < COLS; c++)
     for (let r = 0; r < ROWS; r++) {
       if (!grid[c][r]) continue;
       const bx = cityX0 + c * CS + CS / 2, by = GY - r * CS - CS / 2;
-      if (Math.hypot(bx - x, by - y) <= BLAST) kill(c, r);
+      if (Math.hypot(bx - x, by - y) <= radius) kill(c, r);
     }
-  flashes.push({ x, y, t: 0 });
+  flashes.push({ x, y, t: 0, r: radius });
   for (let i = 0; i < 18; i++) {
     const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
     particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .5 + Math.random() * .4,
                      col: Math.random() < .5 ? '#ffb347' : '#ff6b3d', size: 2 + Math.random() * 3, fire: true });
   }
-  shake = 6;
+  shake = Math.max(shake, 6);
+}
+function explode(x, y) {
+  shotAt = { x, y };
+  blast(x, y, BLAST);
   missile = null;
   state = 'settling';
   settleTimer = 0; tickNo = 0;
@@ -240,10 +258,11 @@ function settleTick() {
         else b.fall = 0;
       }
     }
-  if (!active) {
+  if (!active && !fuses.length) {
     if (shotPts) popups.push({ x: shotAt.x, y: shotAt.y - 10, text: '+' + shotPts, t: 0 });
     hud();
     checkEnd();
+    hud();
   }
 }
 
@@ -259,7 +278,7 @@ function update(dt) {
       if (missile.y >= GY) explode(missile.x, GY);
       else if (blockAt(missile.x, missile.y)) explode(missile.x, missile.y);
       else if (missile.x > VW + 40 || missile.x < -40 || missile.t > 8) {
-        missile = null; shotPts = 0; hud(); checkEnd();
+        missile = null; shotPts = 0; hud(); checkEnd(); hud();
       }
     }
     if (missile && Math.random() < .8)
@@ -267,6 +286,11 @@ function update(dt) {
                        col: 'rgba(200,200,220,.5)', size: 2.5, smoke: true });
   }
   if (state === 'settling') {
+    for (let i = fuses.length - 1; i >= 0; i--) {
+      const f = fuses[i];
+      f.t -= dt;
+      if (f.t <= 0) { fuses.splice(i, 1); blast(f.x, f.y, TNT_BLAST); hud(); }
+    }
     settleTimer += dt;
     while (settleTimer > .045 && state === 'settling') { settleTimer -= .045; settleTick(); }
   }
@@ -285,6 +309,17 @@ function update(dt) {
 }
 
 // ---- Drawing ----
+function drawSkyline(layer, color, maxH) {
+  ctx.fillStyle = color;
+  let x = -10;
+  for (let i = 0; x < VW + 10; i++) {
+    const [w, hf] = skyline[layer][i % 60];
+    const h = maxH * (.25 + hf * .75);
+    ctx.fillRect(x, GY - h, w + 1, h);
+    x += w;
+  }
+}
+
 function draw() {
   ctx.save();
   if (shake) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
@@ -294,10 +329,23 @@ function draw() {
   ctx.fillStyle = '#fff';
   for (const [sx, sy, s] of stars) { ctx.globalAlpha = .3 + s * .4; ctx.fillRect(sx * VW, sy * GY, s, s); }
   ctx.globalAlpha = 1;
+
+  // moon with a soft halo
+  const mx = VW * .3, my = Math.min(GY * .2, 90);
+  const halo = ctx.createRadialGradient(mx, my, 11, mx, my, 44);
+  halo.addColorStop(0, 'rgba(242,233,201,.22)'); halo.addColorStop(1, 'rgba(242,233,201,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(mx, my, 44, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#f2e9c9';
-  ctx.beginPath(); ctx.arc(VW * .3, GY * .2, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(mx, my, 14, 0, Math.PI * 2); ctx.fill();
+
+  // distant skyline for depth
+  drawSkyline(0, '#2c2350', Math.min(GY * .45, 190));
+  drawSkyline(1, '#1e1a3c', Math.min(GY * .28, 110));
+
   ctx.fillStyle = '#2b2635'; ctx.fillRect(-10, GY, VW + 20, VH - GY + 10);
   ctx.fillStyle = '#4a4058'; ctx.fillRect(-10, GY, VW + 20, 2);
+  ctx.fillStyle = 'rgba(255,255,255,.08)';
+  for (let x = 4; x < VW; x += 40) ctx.fillRect(x, GY + 13, 16, 2);
 
   // city
   if (grid) for (let c = 0; c < COLS; c++)
@@ -305,11 +353,18 @@ function draw() {
       const b = grid[c][r];
       if (!b) continue;
       const x = cityX0 + c * CS, y = GY - (r + 1) * CS;
-      ctx.fillStyle = b.gold ? '#e8b130' : b.col;
+      ctx.fillStyle = b.gold ? '#e8b130' : b.tnt ? '#c8402f' : b.col;
       ctx.fillRect(x, y, CS, CS);
       ctx.fillStyle = 'rgba(0,0,0,.25)';
       ctx.fillRect(x, y + CS - 1, CS, 1); ctx.fillRect(x + CS - 1, y, 1, CS);
+      // exposed edges catch the moonlight, so rooftops and tower sides read clearly
+      if (r === ROWS - 1 || !grid[c][r + 1]) { ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.fillRect(x, y, CS, 2); }
+      if (c === 0 || !grid[c - 1][r]) { ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(x, y, 1, CS); }
       if (b.gold) { ctx.fillStyle = '#fff3c4'; ctx.fillRect(x + 3, y + 3, 4, 2); }
+      else if (b.tnt) {
+        ctx.fillStyle = '#ffd166';
+        ctx.fillRect(x + 6, y + 3, 2, 5); ctx.fillRect(x + 6, y + 9, 2, 2);   // "!"
+      }
       else { ctx.fillStyle = b.lit ? '#ffe28a' : 'rgba(0,0,0,.35)'; ctx.fillRect(x + 4, y + 4, 6, 5); }
     }
 
@@ -319,12 +374,24 @@ function draw() {
   ctx.save();
   ctx.translate(LX, LY());
   ctx.rotate(ang);
-  ctx.fillStyle = '#9aa5b8'; ctx.fillRect(0, -3, 18, 6);
+  ctx.fillStyle = '#9aa5b8'; ctx.fillRect(0, -3.5, 20, 7);
+  ctx.fillStyle = '#c9d2e0'; ctx.fillRect(0, -3.5, 20, 2);
+  ctx.fillStyle = '#5d6b7e'; ctx.fillRect(16, -4.5, 5, 9);
   ctx.restore();
-  ctx.fillStyle = '#5d6b7e'; ctx.fillRect(LX - 10, GY - 10, 20, 10);
-  ctx.beginPath(); ctx.arc(LX, LY(), 6, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#3d4658';
+  ctx.beginPath(); ctx.moveTo(LX - 15, GY); ctx.lineTo(LX - 9, GY - 9); ctx.lineTo(LX + 9, GY - 9); ctx.lineTo(LX + 15, GY); ctx.fill();
+  ctx.fillStyle = '#6f7d92';
+  ctx.beginPath(); ctx.arc(LX, LY(), 7, 0, Math.PI * 2); ctx.fill();
 
-  // trajectory preview
+  // slingshot pull line (where the finger is) + trajectory preview
+  if (drag && state === 'aim') {
+    const sx = drag.sx / scale, sy = drag.sy / scale, cx = drag.cx / scale, cy = drag.cy / scale;
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(cx, cy); ctx.stroke();
+    ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,209,102,.8)';
+    ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+  }
   if (v && state === 'aim') {
     let x = LX, y = LY(), vx = v.vx, vy = v.vy;
     ctx.fillStyle = 'rgba(255,255,255,.6)';
@@ -358,7 +425,9 @@ function draw() {
     const k = f.t / .35;
     ctx.globalAlpha = 1 - k;
     ctx.fillStyle = '#fff2c0';
-    ctx.beginPath(); ctx.arc(f.x, f.y, BLAST * (.4 + k * .8), 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (.4 + k * .8), 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (.6 + k * 1.1), 0, Math.PI * 2); ctx.stroke();
   }
   ctx.globalAlpha = 1;
 
@@ -376,11 +445,12 @@ let last = performance.now();
 function loop(now) {
   const dt = Math.min(.033, (now - last) / 1000);
   last = now;
-  if (state && state !== 'menu') update(dt);
+  if (state !== 'menu') update(dt);
   draw();
   requestAnimationFrame(loop);
 }
-state = 'menu';
+buildCity();   // backdrop for the menu; PLAY builds a fresh one
+hud();
 requestAnimationFrame(loop);
 
 $('playBtn').onclick = newGame;
