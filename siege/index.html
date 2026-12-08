@@ -3,35 +3,35 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>CITY SIEGE</title>
+<title>TOY TOPPLE</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
-  body { background: #0b1030; color: #eee; font-family: monospace; overflow: hidden;
+  body { background: #fdf0d5; color: #eee; font-family: monospace; overflow: hidden;
          user-select: none; -webkit-user-select: none; }
   canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
-  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
-  .menu-btn:active { background: rgba(255,255,255,0.2); }
-  /* Shared arcade HUD + overlay look (same block in chopper/ and ufo-dash/) */
-  .hud { position: fixed; top: 12px; left: 12px; font-size: 12px; line-height: 1.6; color: #aaa; pointer-events: none;
-         z-index: 400; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(58,38,26,.55); border: 1px solid rgba(255,255,255,0.4); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
+  .menu-btn:active { background: rgba(58,38,26,.75); }
+  /* HUD sits on a soft pill so it reads against the bright playroom */
+  .hud { position: fixed; top: 12px; left: 12px; font-size: 12px; line-height: 1.6; color: #f3e6d4; pointer-events: none;
+         z-index: 400; background: rgba(58,38,26,.55); padding: 6px 10px 8px; border-radius: 8px; }
   .hud b { color: #ffd166; }
-  .screen { position: fixed; inset: 0; background: rgba(11,16,48,.8); z-index: 500; display: none;
+  .screen { position: fixed; inset: 0; background: rgba(58,38,26,.82); z-index: 500; display: none;
             flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px;
-            text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+            text-shadow: 0 1px 3px rgba(0,0,0,.6); }
   .screen.show { display: flex; }
   .screen h1 { font-size: 32px; letter-spacing: 5px; color: #ffd166; margin-bottom: 6px; text-align: center; }
-  .screen p { color: #ccc; font-size: 13px; text-align: center; max-width: 320px; line-height: 1.5; }
+  .screen p { color: #f3e6d4; font-size: 13px; text-align: center; max-width: 320px; line-height: 1.5; }
   .screen p b { color: #ffd166; }
-  .screen p b.red { color: #ff6b4a; }
-  .screen button, .screen .cta { width: 240px; padding: 14px; font: bold 16px monospace; border: none; border-radius: 6px;
-                   text-align: center; background: #ffd166; color: #222; text-shadow: none; }
-  #bar { width: 150px; height: 8px; background: rgba(255,255,255,.15); border-radius: 4px; position: relative; margin-top: 4px; }
-  #fill { height: 100%; width: 0; background: #e85d3f; border-radius: 4px; transition: width .2s; }
-  #fill.ok { background: #7ab648; }
+  .screen p b.pop { color: #ff8cc6; }
+  .screen button { width: 240px; padding: 14px; font: bold 16px monospace; border: none; border-radius: 6px;
+                   text-align: center; background: #ffd166; color: #3a261a; text-shadow: none; }
+  #bar { width: 150px; height: 8px; background: rgba(255,255,255,.2); border-radius: 4px; position: relative; margin-top: 4px; }
+  #fill { height: 100%; width: 0; background: #f3722c; border-radius: 4px; transition: width .2s; }
+  #fill.ok { background: #8ac926; }
   #mark { position: absolute; top: -3px; width: 2px; height: 14px; background: #fff; }
-  #hint { position: fixed; left: 0; right: 0; bottom: 14%; text-align: center; font-size: 12px; color: #ccc; pointer-events: none;
-          z-index: 400; text-shadow: 0 1px 2px rgba(0,0,0,.8); display: none; }
+  #hint { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14%; text-align: center; font-size: 12px; color: #f3e6d4;
+          pointer-events: none; z-index: 400; background: rgba(58,38,26,.55); padding: 6px 12px; border-radius: 8px; display: none; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -39,15 +39,15 @@
 <canvas id="c"></canvas>
 <div class="hud">
   LEVEL <b id="lvl">1</b> · SCORE <b id="score">0</b><br>
-  MISSILES <b id="ammo">6</b>
+  BALLS <b id="ammo">6</b>
   <div id="bar"><div id="fill"></div><div id="mark"></div></div>
 </div>
-<div id="hint">DRAG BACK ANYWHERE · RELEASE TO FIRE</div>
+<div id="hint">DRAG BACK ANYWHERE · LET GO TO LAUNCH</div>
 <div class="screen show" id="menu">
-  <h1>CITY SIEGE</h1>
-  <p>Drag back and let go to fire. Blow a hole low in a tower and everything above it comes crashing down.</p>
-  <p><b>Gold</b> blocks are worth 10×. <b class="red">Red</b> blocks explode.</p>
-  <p>Destroy the target share of the city (the white line) before your missiles run out.</p>
+  <h1>TOY TOPPLE</h1>
+  <p>Drag back and let go to launch a ball from the catapult. Knock out the bottom of a tower and everything above it comes tumbling down.</p>
+  <p><b>★ Star</b> blocks are worth 10×. <b class="pop">Pink popper</b> blocks burst!</p>
+  <p>Knock down the target share of the blocks (the white line) before your balls run out.</p>
   <button id="playBtn">PLAY</button>
   <p>BEST <b id="best">0</b></p>
 </div>
@@ -62,12 +62,16 @@
 const CS = 14;            // block size (world units)
 const GRAV = 300;         // world units / s²
 const VMAX = 460;         // max launch speed
-const BLAST = 2.3 * CS;   // missile explosion radius
-const TNT_BLAST = 1.9 * CS; // red-block explosion radius
-const SHATTER = 3;        // a block that falls this many rows breaks
-const MISSILES = 6;
-const LX = 30;            // launcher x
-const PALETTE = ['#4a5a7a', '#5b4a6e', '#3f6b6b', '#6e5a4a', '#4f4f63', '#5d6b48', '#6b3f4f'];
+const BLAST = 2.3 * CS;   // ball impact radius
+const POP_BLAST = 1.9 * CS; // popper-block burst radius
+const SHATTER = 3;        // a block that falls this many rows tumbles away
+const BALLS = 6;
+const LX = 30;            // catapult pivot x
+const ARM = 19;           // catapult arm length; the ball launches from the cup
+const CAT_K = 1.4;        // catapult frame drawing scale
+const PALETTE = ['#e63946', '#f3722c', '#43aa8b', '#277da1', '#90be6d', '#7b5ea7', '#4cc9f0'];
+const CONFETTI = ['#e63946', '#ffd166', '#43aa8b', '#4cc9f0', '#ff8cc6', '#7b5ea7', '#f3722c'];
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
@@ -75,14 +79,10 @@ const $ = id => document.getElementById(id);
 
 let scale, VW, VH, GY, cityX0;
 let grid, COLS, ROWS, total, destroyed;
-let level = 1, score = 0, ammo = MISSILES, state = 'menu';   // state: menu | aim | flying | settling | over
-let missile = null, drag = null, particles = [], flashes = [], popups = [], fuses = [], shake = 0, shotPts = 0, shotAt = null;
-let best = +(localStorage.getItem('siege-best') || 0);
+let level = 1, score = 0, ammo = BALLS, state = 'menu';   // state: menu | aim | flying | settling | over
+let ball = null, drag = null, particles = [], flashes = [], popups = [], fuses = [], shake = 0, shotPts = 0, shotAt = null;
+let best = +(localStorage.getItem('siege-best') || 0);   // key kept from City Siege so old bests carry over
 $('best').textContent = best;
-
-const stars = Array.from({ length: 70 }, () => [Math.random(), Math.random() * .7, Math.random() * 1.2 + .3]);
-// Distant skyline silhouettes: [width, height as a fraction of ground height], two layers
-const skyline = [0, 1].map(() => Array.from({ length: 60 }, () => [12 + Math.random() * 22, Math.random()]));
 
 function resize() {
   const dpr = window.devicePixelRatio || 1;
@@ -99,9 +99,10 @@ addEventListener('resize', resize);
 resize();
 
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pickOf = a => a[Math.floor(Math.random() * a.length)];
 
-// ---- City ----
-function buildCity() {
+// ---- Block towers ----
+function buildTowers() {
   COLS = Math.max(10, Math.floor((VW * .55 - 12) / CS));
   ROWS = Math.max(6, Math.min(40, Math.floor((GY - 70) / CS)));
   cityX0 = VW - 12 - COLS * CS;
@@ -112,15 +113,15 @@ function buildCity() {
   while (c < COLS) {
     const w = Math.min(rand(2, 4), COLS - c);
     const h = rand(Math.min(lo, hi), hi);
-    const col = PALETTE[rand(0, PALETTE.length - 1)];
     for (let i = c; i < c + w; i++)
       for (let r = 0; r < h; r++) {
         const roll = Math.random();
-        grid[i][r] = { col, lit: Math.random() < .35, gold: roll < .04, tnt: roll > .965, fall: 0, moved: 0 };
+        grid[i][r] = { col: pickOf(PALETTE), ch: Math.random() < .3 ? pickOf(LETTERS) : '',
+                       gold: roll < .04, pop: roll > .965, fall: 0, moved: 0 };
         total++;
       }
     c += w;
-    if (Math.random() < .3) c++;   // alley
+    if (Math.random() < .3) c++;   // gap between towers
   }
 }
 const target = () => Math.min(.5 + (level - 1) * .05, .8);
@@ -128,9 +129,9 @@ const target = () => Math.min(.5 + (level - 1) * .05, .8);
 // ---- Game flow ----
 function newGame() { level = 1; score = 0; startLevel(); }
 function startLevel() {
-  ammo = MISSILES; missile = null; drag = null;
+  ammo = BALLS; ball = null; drag = null;
   particles = []; flashes = []; popups = []; fuses = []; shake = 0;
-  buildCity();
+  buildTowers();
   state = 'aim';
   hud();
   $('menu').classList.remove('show');
@@ -144,19 +145,19 @@ function hud() {
   $('fill').style.width = Math.min(100, pct * 100) + '%';
   $('fill').className = pct >= target() ? 'ok' : '';
   $('mark').style.left = target() * 100 + '%';
-  $('hint').style.display = (state === 'aim' && level === 1 && ammo === MISSILES) ? 'block' : 'none';
+  $('hint').style.display = (state === 'aim' && level === 1 && ammo === BALLS) ? 'block' : 'none';
 }
 function checkEnd() {
   const pct = destroyed / total;
   if (pct >= target()) {
     const bonus = ammo * 100;
     score += bonus; hud();
-    showOver('LEVEL ' + level + ' CLEAR', `${Math.round(pct * 100)}% destroyed` + (bonus ? ` · <b>+${bonus}</b> for unused missiles` : ''), 'NEXT LEVEL',
+    showOver('LEVEL ' + level + ' CLEAR', `${Math.round(pct * 100)}% knocked down` + (bonus ? ` · <b>+${bonus}</b> for spare balls` : ''), 'NEXT LEVEL',
       () => { level++; startLevel(); });
   } else if (ammo === 0) {
     const isBest = score > best;
     if (isBest) { best = score; localStorage.setItem('siege-best', best); $('best').textContent = best; }
-    showOver('OUT OF MISSILES', (isBest ? '<b>NEW BEST!</b><br>' : '') + `${Math.round(pct * 100)}% of the city down — needed ${Math.round(target() * 100)}%.<br>Score <b>${score}</b> · Best <b>${best}</b>`, 'PLAY AGAIN', newGame);
+    showOver('OUT OF BALLS', (isBest ? '<b>NEW BEST!</b><br>' : '') + `${Math.round(pct * 100)}% of the blocks down — needed ${Math.round(target() * 100)}%.<br>Score <b>${score}</b> · Best <b>${best}</b>`, 'PLAY AGAIN', newGame);
   } else state = 'aim';
 }
 function showOver(title, html, btn, fn) {
@@ -169,7 +170,7 @@ function showOver(title, html, btn, fn) {
 }
 
 // ---- Aiming ----
-const LY = () => GY - 10;
+const LY = () => GY - 18;   // catapult pivot y
 function launchVel() {
   if (!drag) return null;
   let vx = (drag.sx - drag.cx) * (VMAX / 160), vy = (drag.sy - drag.cy) * (VMAX / 160);
@@ -178,6 +179,8 @@ function launchVel() {
   if (s > VMAX) { vx *= VMAX / s; vy *= VMAX / s; }
   return { vx, vy };
 }
+// Where the cup sits for a given arm angle; the ball leaves from here.
+const cup = ang => ({ x: LX + Math.cos(ang) * ARM, y: LY() + Math.sin(ang) * ARM });
 cv.addEventListener('pointerdown', e => {
   if (state !== 'aim') return;
   drag = { sx: e.clientX, sy: e.clientY, cx: e.clientX, cy: e.clientY };
@@ -188,7 +191,8 @@ cv.addEventListener('pointerup', () => {
   const v = launchVel();
   drag = null;
   if (!v || state !== 'aim') return;
-  missile = { x: LX, y: LY(), vx: v.vx, vy: v.vy, t: 0 };
+  const p = cup(Math.atan2(v.vy, v.vx));
+  ball = { x: p.x, y: p.y, vx: v.vx, vy: v.vy, t: 0 };
   ammo--; shotPts = 0; shotAt = null;
   state = 'flying';
   hud();
@@ -208,10 +212,10 @@ function kill(c, r) {
   const pts = b.gold ? 100 : 10;
   score += pts; shotPts += pts;
   const x = cityX0 + c * CS + CS / 2, y = GY - r * CS - CS / 2;
-  if (b.tnt) fuses.push({ x, y, t: .14 });   // goes off a beat later, so chains ripple
+  if (b.pop) fuses.push({ x, y, t: .14 });   // bursts a beat later, so chains ripple
   for (let i = 0; i < 5; i++)
     particles.push({ x, y, vx: (Math.random() - .5) * 140, vy: -Math.random() * 120, life: .8 + Math.random() * .5,
-                     col: b.gold ? '#ffd166' : b.tnt ? '#ff6b4a' : b.col, size: 2 + Math.random() * 3 });
+                     col: b.gold ? '#ffd166' : b.pop ? '#e8579b' : b.col, size: 2 + Math.random() * 3 });
 }
 function blast(x, y, radius) {
   for (let c = 0; c < COLS; c++)
@@ -221,24 +225,24 @@ function blast(x, y, radius) {
       if (Math.hypot(bx - x, by - y) <= radius) kill(c, r);
     }
   flashes.push({ x, y, t: 0, r: radius });
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 18; i++) {   // confetti
     const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
-    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .5 + Math.random() * .4,
-                     col: Math.random() < .5 ? '#ffb347' : '#ff6b3d', size: 2 + Math.random() * 3, fire: true });
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .6 + Math.random() * .5,
+                     col: pickOf(CONFETTI), size: 2 + Math.random() * 2 });
   }
-  shake = Math.max(shake, 6);
+  shake = Math.max(shake, 4);
 }
-function explode(x, y) {
+function bonk(x, y) {
   shotAt = { x, y };
   blast(x, y, BLAST);
-  missile = null;
+  ball = null;
   state = 'settling';
   settleTimer = 0; tickNo = 0;
   hud();
 }
 
 let settleTimer = 0, tickNo = 0;
-// One gravity step: every unsupported block drops a row; landed blocks that fell far enough shatter.
+// One gravity step: every unsupported block drops a row; landed blocks that fell far enough tumble away.
 function settleTick() {
   tickNo++;
   let active = false;
@@ -254,7 +258,7 @@ function settleTick() {
     for (let r = 0; r < ROWS; r++) {
       const b = grid[c][r];
       if (b && b.fall && b.moved !== tickNo) {
-        if (b.fall >= SHATTER) { kill(c, r); shake = Math.max(shake, 3); active = true; }
+        if (b.fall >= SHATTER) { kill(c, r); shake = Math.max(shake, 2); active = true; }
         else b.fall = 0;
       }
     }
@@ -267,38 +271,38 @@ function settleTick() {
 }
 
 function update(dt) {
-  if (missile) {
+  if (ball) {
     const steps = 4;
-    for (let i = 0; i < steps && missile; i++) {
+    for (let i = 0; i < steps && ball; i++) {
       const h = dt / steps;
-      missile.vy += GRAV * h;
-      missile.x += missile.vx * h;
-      missile.y += missile.vy * h;
-      missile.t += h;
-      if (missile.y >= GY) explode(missile.x, GY);
-      else if (blockAt(missile.x, missile.y)) explode(missile.x, missile.y);
-      else if (missile.x > VW + 40 || missile.x < -40 || missile.t > 8) {
-        missile = null; shotPts = 0; hud(); checkEnd(); hud();
+      ball.vy += GRAV * h;
+      ball.x += ball.vx * h;
+      ball.y += ball.vy * h;
+      ball.t += h;
+      if (ball.y >= GY) bonk(ball.x, GY);
+      else if (blockAt(ball.x, ball.y)) bonk(ball.x, ball.y);
+      else if (ball.x > VW + 40 || ball.x < -40 || ball.t > 8) {
+        ball = null; shotPts = 0; hud(); checkEnd(); hud();
       }
     }
-    if (missile && Math.random() < .8)
-      particles.push({ x: missile.x, y: missile.y, vx: (Math.random() - .5) * 10, vy: -10, life: .6,
-                       col: 'rgba(200,200,220,.5)', size: 2.5, smoke: true });
+    if (ball && Math.random() < .5)   // faint motion dots
+      particles.push({ x: ball.x, y: ball.y, vx: 0, vy: 0, life: .4, col: 'rgba(120,85,55,.3)', size: 2, trail: true });
   }
   if (state === 'settling') {
     for (let i = fuses.length - 1; i >= 0; i--) {
       const f = fuses[i];
       f.t -= dt;
-      if (f.t <= 0) { fuses.splice(i, 1); blast(f.x, f.y, TNT_BLAST); hud(); }
+      if (f.t <= 0) { fuses.splice(i, 1); blast(f.x, f.y, POP_BLAST); popups.push({ x: f.x, y: f.y, text: 'POP!', t: 0 }); hud(); }
     }
     settleTimer += dt;
     while (settleTimer > .045 && state === 'settling') { settleTimer -= .045; settleTick(); }
   }
   for (const p of particles) {
     p.life -= dt;
+    if (p.trail) continue;
     p.x += p.vx * dt; p.y += p.vy * dt;
-    if (!p.smoke) p.vy += GRAV * .8 * dt;
-    if (p.y > GY && !p.smoke) { p.y = GY; p.vy *= -.3; p.vx *= .6; }
+    p.vy += GRAV * .8 * dt;
+    if (p.y > GY) { p.y = GY; p.vy *= -.3; p.vx *= .6; }
   }
   particles = particles.filter(p => p.life > 0);
   for (const f of flashes) f.t += dt;
@@ -309,99 +313,142 @@ function update(dt) {
 }
 
 // ---- Drawing ----
-function drawSkyline(layer, color, maxH) {
-  ctx.fillStyle = color;
-  let x = -10;
-  for (let i = 0; x < VW + 10; i++) {
-    const [w, hf] = skyline[layer][i % 60];
-    const h = maxH * (.25 + hf * .75);
-    ctx.fillRect(x, GY - h, w + 1, h);
-    x += w;
+function star(cx, cy, R, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? r : R;
+    ctx.lineTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
   }
+  ctx.fill();
+}
+
+function drawRoom() {
+  // striped wallpaper
+  ctx.fillStyle = '#fdf0d5'; ctx.fillRect(-10, -10, VW + 20, GY + 10);
+  ctx.fillStyle = 'rgba(233,196,106,.22)';
+  for (let x = 0; x < VW; x += 26) ctx.fillRect(x, -10, 11, GY + 10);
+
+  // window onto a sunny day
+  const ww = Math.min(VW * .3, 110), wh = ww * 1.1;
+  const wx = VW * .1, wy = Math.max(70, Math.min(GY * .16, 90));
+  if (wy + wh < GY - 40) {
+    ctx.fillStyle = '#fffaf0'; ctx.fillRect(wx - 5, wy - 5, ww + 10, wh + 10);
+    const sky = ctx.createLinearGradient(0, wy, 0, wy + wh);
+    sky.addColorStop(0, '#7ec8f5'); sky.addColorStop(1, '#d6f0ff');
+    ctx.fillStyle = sky; ctx.fillRect(wx, wy, ww, wh);
+    ctx.save(); ctx.beginPath(); ctx.rect(wx, wy, ww, wh); ctx.clip();
+    ctx.fillStyle = '#ffe066'; ctx.beginPath(); ctx.arc(wx + ww * .75, wy + wh * .25, ww * .12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    for (const [fx, fy, s] of [[.25, .35, 1], [.6, .62, .8]]) {
+      const cx = wx + ww * fx, cy = wy + wh * fy, k = ww * .07 * s;
+      ctx.beginPath(); ctx.arc(cx, cy, k, 0, Math.PI * 2); ctx.arc(cx + k * 1.2, cy - k * .4, k * 1.2, 0, Math.PI * 2);
+      ctx.arc(cx + k * 2.4, cy, k, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#fffaf0';
+    ctx.fillRect(wx + ww / 2 - 2, wy, 4, wh); ctx.fillRect(wx, wy + wh / 2 - 2, ww, 4);
+    ctx.fillStyle = '#e0cfb4'; ctx.fillRect(wx - 9, wy + wh + 5, ww + 18, 4);   // sill
+  }
+
+  // skirting board
+  ctx.fillStyle = '#fffaf0'; ctx.fillRect(-10, GY - 10, VW + 20, 10);
+  ctx.fillStyle = '#e0cfb4'; ctx.fillRect(-10, GY - 10, VW + 20, 1.5);
+
+  // wooden floor
+  ctx.fillStyle = '#c68b59'; ctx.fillRect(-10, GY, VW + 20, VH - GY + 10);
+  ctx.fillStyle = '#a8703f';
+  ctx.fillRect(-10, GY, VW + 20, 2);
+  for (let y = GY + 10, row = 0; y < VH + 10; y += 10, row++) {
+    ctx.fillRect(-10, y, VW + 20, 1);
+    for (let x = (row % 2) * 35 - 10; x < VW + 10; x += 70) ctx.fillRect(x, y - 9, 1, 9);
+  }
+}
+
+function drawBlock(b, x, y) {
+  ctx.fillStyle = b.gold ? '#f5c242' : b.pop ? '#e8579b' : b.col;
+  ctx.fillRect(x + .5, y + .5, CS - 1, CS - 1);
+  // bevel: light top-left, dark bottom-right, like painted wood
+  ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(x + .5, y + .5, CS - 1, 1.5); ctx.fillRect(x + .5, y + .5, 1.5, CS - 1);
+  ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(x + .5, y + CS - 2, CS - 1, 1.5); ctx.fillRect(x + CS - 2, y + .5, 1.5, CS - 1);
+  if (b.gold) { ctx.fillStyle = '#fff'; star(x + CS / 2, y + CS / 2 + .5, 5, 2.2); }
+  else if (b.pop) {
+    ctx.fillStyle = '#fff';
+    for (const [dx, dy] of [[4, 4], [10, 5], [6, 9.5], [10.5, 10.5]]) { ctx.beginPath(); ctx.arc(x + dx, y + dy, 1.3, 0, Math.PI * 2); ctx.fill(); }
+  }
+  else if (b.ch) { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillText(b.ch, x + CS / 2, y + CS / 2 + .5); }
+  else { ctx.fillStyle = 'rgba(255,255,255,.16)'; ctx.fillRect(x + 4, y + 4, CS - 8, CS - 8); }
+}
+
+function drawCatapult(ang, loaded) {
+  const px = LX, py = LY(), K = CAT_K;
+  // frame + wheels, drawn in local units from the floor and scaled up so it reads on a phone
+  ctx.save();
+  ctx.translate(px, GY); ctx.scale(K, K);
+  ctx.fillStyle = '#8b5a2b';
+  ctx.beginPath(); ctx.moveTo(-3, -(GY - py) / K); ctx.lineTo(3, -(GY - py) / K); ctx.lineTo(8, -6); ctx.lineTo(-8, -6); ctx.fill();
+  ctx.fillStyle = '#b5753c'; ctx.fillRect(-15, -8, 30, 3.5);
+  for (const wx of [-10, 10]) {
+    ctx.fillStyle = '#6b4226'; ctx.beginPath(); ctx.arc(wx, -4, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e9c46a'; ctx.beginPath(); ctx.arc(wx, -4, 1.4, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // arm with a spoon cup
+  ctx.save();
+  ctx.translate(px, py); ctx.rotate(ang);
+  ctx.fillStyle = '#d9a066'; ctx.fillRect(0, -2.2, ARM, 4.4);
+  ctx.fillStyle = '#8b5a2b'; ctx.beginPath(); ctx.arc(ARM, 0, 5.5, Math.PI * .5, Math.PI * 1.5, true); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#6b4226'; ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fill();
+  if (loaded) { const c = cup(ang); drawBall(c.x, c.y, 0); }
+}
+
+function drawBall(x, y, spin) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(spin);
+  ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI); ctx.fill();
+  ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(0, 0, 5, Math.PI, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.beginPath(); ctx.arc(-1.7, -1.7, 1.3, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 function draw() {
   ctx.save();
   if (shake) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
-  const sky = ctx.createLinearGradient(0, 0, 0, GY);
-  sky.addColorStop(0, '#0b1030'); sky.addColorStop(1, '#3d2b5a');
-  ctx.fillStyle = sky; ctx.fillRect(-10, -10, VW + 20, GY + 10);
-  ctx.fillStyle = '#fff';
-  for (const [sx, sy, s] of stars) { ctx.globalAlpha = .3 + s * .4; ctx.fillRect(sx * VW, sy * GY, s, s); }
-  ctx.globalAlpha = 1;
+  drawRoom();
 
-  // moon with a soft halo
-  const mx = VW * .3, my = Math.min(GY * .2, 90);
-  const halo = ctx.createRadialGradient(mx, my, 11, mx, my, 44);
-  halo.addColorStop(0, 'rgba(242,233,201,.22)'); halo.addColorStop(1, 'rgba(242,233,201,0)');
-  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(mx, my, 44, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#f2e9c9';
-  ctx.beginPath(); ctx.arc(mx, my, 14, 0, Math.PI * 2); ctx.fill();
-
-  // distant skyline for depth
-  drawSkyline(0, '#2c2350', Math.min(GY * .45, 190));
-  drawSkyline(1, '#1e1a3c', Math.min(GY * .28, 110));
-
-  ctx.fillStyle = '#2b2635'; ctx.fillRect(-10, GY, VW + 20, VH - GY + 10);
-  ctx.fillStyle = '#4a4058'; ctx.fillRect(-10, GY, VW + 20, 2);
-  ctx.fillStyle = 'rgba(255,255,255,.08)';
-  for (let x = 4; x < VW; x += 40) ctx.fillRect(x, GY + 13, 16, 2);
-
-  // city
+  // block towers
+  ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   if (grid) for (let c = 0; c < COLS; c++)
     for (let r = 0; r < ROWS; r++) {
       const b = grid[c][r];
-      if (!b) continue;
-      const x = cityX0 + c * CS, y = GY - (r + 1) * CS;
-      ctx.fillStyle = b.gold ? '#e8b130' : b.tnt ? '#c8402f' : b.col;
-      ctx.fillRect(x, y, CS, CS);
-      ctx.fillStyle = 'rgba(0,0,0,.25)';
-      ctx.fillRect(x, y + CS - 1, CS, 1); ctx.fillRect(x + CS - 1, y, 1, CS);
-      // exposed edges catch the moonlight, so rooftops and tower sides read clearly
-      if (r === ROWS - 1 || !grid[c][r + 1]) { ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.fillRect(x, y, CS, 2); }
-      if (c === 0 || !grid[c - 1][r]) { ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(x, y, 1, CS); }
-      if (b.gold) { ctx.fillStyle = '#fff3c4'; ctx.fillRect(x + 3, y + 3, 4, 2); }
-      else if (b.tnt) {
-        ctx.fillStyle = '#ffd166';
-        ctx.fillRect(x + 6, y + 3, 2, 5); ctx.fillRect(x + 6, y + 9, 2, 2);   // "!"
-      }
-      else { ctx.fillStyle = b.lit ? '#ffe28a' : 'rgba(0,0,0,.35)'; ctx.fillRect(x + 4, y + 4, 6, 5); }
+      if (b) drawBlock(b, cityX0 + c * CS, GY - (r + 1) * CS);
     }
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
 
-  // launcher
+  // catapult
   const v = launchVel();
   const ang = v ? Math.atan2(v.vy, v.vx) : -Math.PI / 4;
-  ctx.save();
-  ctx.translate(LX, LY());
-  ctx.rotate(ang);
-  ctx.fillStyle = '#9aa5b8'; ctx.fillRect(0, -3.5, 20, 7);
-  ctx.fillStyle = '#c9d2e0'; ctx.fillRect(0, -3.5, 20, 2);
-  ctx.fillStyle = '#5d6b7e'; ctx.fillRect(16, -4.5, 5, 9);
-  ctx.restore();
-  ctx.fillStyle = '#3d4658';
-  ctx.beginPath(); ctx.moveTo(LX - 15, GY); ctx.lineTo(LX - 9, GY - 9); ctx.lineTo(LX + 9, GY - 9); ctx.lineTo(LX + 15, GY); ctx.fill();
-  ctx.fillStyle = '#6f7d92';
-  ctx.beginPath(); ctx.arc(LX, LY(), 7, 0, Math.PI * 2); ctx.fill();
+  drawCatapult(ang, state === 'aim' || state === 'menu');
 
-  // slingshot pull line (where the finger is) + trajectory preview
+  // pull line (where the finger is) + trajectory preview
   if (drag && state === 'aim') {
     const sx = drag.sx / scale, sy = drag.sy / scale, cx = drag.cx / scale, cy = drag.cy / scale;
-    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(90,60,40,.45)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(cx, cy); ctx.stroke();
     ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,209,102,.8)';
+    ctx.fillStyle = 'rgba(243,114,44,.85)';
     ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
   }
   if (v && state === 'aim') {
-    let x = LX, y = LY(), vx = v.vx, vy = v.vy;
-    ctx.fillStyle = 'rgba(255,255,255,.6)';
+    let { x, y } = cup(ang), vx = v.vx, vy = v.vy;
+    ctx.fillStyle = 'rgba(90,60,40,.55)';
     for (let i = 0; i < 30; i++) {
       for (let k = 0; k < 3; k++) { vy += GRAV * .01; x += vx * .01; y += vy * .01; }
       if (y > GY) break;
       if (i % 2 === 0) ctx.fillRect(x - 1, y - 1, 2, 2);
     }
-    ctx.font = 'bold 9px monospace'; ctx.fillStyle = '#ffd166';
-    ctx.fillText(Math.round(Math.hypot(v.vx, v.vy) / VMAX * 100) + '%', LX - 10, LY() - 16);
+    ctx.font = 'bold 9px monospace'; ctx.fillStyle = '#7a4a24';
+    ctx.fillText(Math.round(Math.hypot(v.vx, v.vy) / VMAX * 100) + '%', LX - 10, LY() - 18);
   }
 
   for (const p of particles) {
@@ -411,31 +458,24 @@ function draw() {
   }
   ctx.globalAlpha = 1;
 
-  if (missile) {
-    ctx.save();
-    ctx.translate(missile.x, missile.y);
-    ctx.rotate(Math.atan2(missile.vy, missile.vx));
-    ctx.fillStyle = '#e8e8e8'; ctx.fillRect(-6, -2, 10, 4);
-    ctx.fillStyle = '#e85d3f'; ctx.beginPath(); ctx.moveTo(4, -2); ctx.lineTo(8, 0); ctx.lineTo(4, 2); ctx.fill();
-    ctx.fillStyle = '#ffb347'; ctx.fillRect(-9, -1, 3, 2);
-    ctx.restore();
-  }
+  if (ball) drawBall(ball.x, ball.y, ball.t * 12);
 
+  // soft "bonk" puff
   for (const f of flashes) {
     const k = f.t / .35;
-    ctx.globalAlpha = 1 - k;
-    ctx.fillStyle = '#fff2c0';
-    ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (.4 + k * .8), 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (.6 + k * 1.1), 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = (1 - k) * .8;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (.3 + k * .6), 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (.5 + k * .9), 0, Math.PI * 2); ctx.stroke();
   }
   ctx.globalAlpha = 1;
 
   ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
   for (const p of popups) {
     ctx.globalAlpha = 1 - p.t / 1.2;
-    ctx.fillStyle = '#ffd166';
-    ctx.fillText(p.text, p.x, p.y - p.t * 25);
+    ctx.fillStyle = '#3a261a'; ctx.fillText(p.text, p.x + 1, p.y - p.t * 25 + 1);
+    ctx.fillStyle = '#ffd166'; ctx.fillText(p.text, p.x, p.y - p.t * 25);
   }
   ctx.globalAlpha = 1; ctx.textAlign = 'left';
   ctx.restore();
@@ -449,7 +489,7 @@ function loop(now) {
   draw();
   requestAnimationFrame(loop);
 }
-buildCity();   // backdrop for the menu; PLAY builds a fresh one
+buildTowers();   // backdrop for the menu; PLAY builds a fresh one
 hud();
 requestAnimationFrame(loop);
 
