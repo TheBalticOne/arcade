@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>RIDDLES</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: #0d0d0d; color: #eee; font-family: monospace; overflow: hidden;
+         display: flex; flex-direction: column; align-items: center;
+         padding: 56px 16px calc(12px + env(safe-area-inset-bottom)); user-select: none;
+         -webkit-user-select: none; touch-action: manipulation; }
+  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
+  .menu-btn:active { background: rgba(255,255,255,0.2); }
+  .hud { position: fixed; top: 12px; left: 12px; font-size: 12px; line-height: 1.5; color: #aaa; }
+  .hud b { color: #c9a0ff; }
+  #num { font-size: 12px; letter-spacing: 3px; color: #8ecae6; margin-bottom: 10px; }
+  #riddle { max-width: 520px; width: 100%; font-size: clamp(16px, 4.6vw, 21px); line-height: 1.5;
+            text-align: center; white-space: pre-line; padding: 16px 14px; border-radius: 10px;
+            background: #17121f; border: 1px solid #3a2d52; }
+  #clue { min-height: 1.6em; margin: 14px 0 4px; font-size: clamp(18px, 6vw, 26px); font-weight: bold;
+          letter-spacing: 4px; color: #ffd166; text-align: center; }
+  #msg { min-height: 1.5em; font-size: 15px; margin-bottom: 8px; text-align: center; }
+  #msg.win { color: #7ab648; } #msg.lose { color: #ff6b6b; } #msg.no { color: #ff9f6b; }
+  form { display: flex; gap: 8px; width: 100%; max-width: 520px; }
+  #guess { flex: 1; min-width: 0; padding: 12px; font: bold 18px monospace; background: #1a1a2e; color: #eee;
+           border: 1px solid #444; border-radius: 6px; -webkit-user-select: text; user-select: text; }
+  #guess:disabled { opacity: .4; }
+  button.go { padding: 12px 16px; font: bold 16px monospace; border: none; border-radius: 6px;
+              background: #c9a0ff; color: #1a1030; }
+  .row { display: flex; gap: 8px; width: 100%; max-width: 520px; margin-top: 10px; }
+  .row button { flex: 1; padding: 12px; font: bold 14px monospace; color: #eee;
+                background: #2a2a3a; border: 1px solid #444; border-radius: 6px; }
+  .row button:active { background: #3a3a55; }
+  .row button:disabled { opacity: .35; }
+  #next { display: none; margin-top: 10px; padding: 12px 28px; font: bold 16px monospace;
+          background: #ffd166; color: #222; border: none; border-radius: 6px; }
+  #next.show { display: block; }
+  .screen { position: fixed; inset: 0; background: #0d0d0d; z-index: 500; display: none;
+            flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
+  .screen.show { display: flex; }
+  .screen h1 { font-size: 32px; letter-spacing: 6px; color: #c9a0ff; margin-bottom: 10px; }
+  .screen p { color: #aaa; font-size: 13px; text-align: center; max-width: 300px; line-height: 1.5; }
+  .screen button { width: 240px; padding: 14px; font: bold 16px monospace; border: none; border-radius: 6px;
+                   background: #c9a0ff; color: #1a1030; }
+</style>
+</head>
+<body>
+<button class="menu-btn" onclick="window.location.href='../'">⊞ Menu</button>
+<div class="screen show" id="menu">
+  <h1>RIDDLES</h1>
+  <p>Read the riddle, type your answer.<br>3 points clean, 2 with one hint, 1 with two.<br>Giving up breaks your streak.</p>
+  <button id="playBtn">PLAY</button>
+</div>
+<div class="hud">SCORE <b id="score">0</b><br>STREAK <b id="streak">0</b><br>BEST <b id="best">0</b></div>
+<div id="num"></div>
+<div id="riddle"></div>
+<div id="clue"></div>
+<div id="msg"></div>
+<form id="form" autocomplete="off">
+  <input id="guess" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="40" placeholder="your answer">
+  <button class="go" type="submit">GUESS</button>
+</form>
+<div class="row">
+  <button id="hintBtn" type="button">HINT</button>
+  <button id="giveBtn" type="button">GIVE UP</button>
+</div>
+<button id="next">NEXT RIDDLE</button>
+<script>
+'use strict';
+
+// Traditional folk riddles. Answer list: first entry is what's shown; the rest are also accepted.
+const RIDDLES = [
+  ["What has keys but can't open locks?", 'piano', 'keyboard'],
+  ["What has to be broken before you can use it?", 'egg'],
+  ["I'm tall when I'm young and short when I'm old. What am I?", 'candle'],
+  ["What month of the year has 28 days?", 'all of them', 'all', 'every month', 'all months', 'every one', 'all twelve'],
+  ["What is full of holes but still holds water?", 'sponge'],
+  ["What question can you never answer yes to?", 'are you asleep', 'are you asleep yet', 'are you dead', 'are you sleeping'],
+  ["What gets wetter the more it dries?", 'towel'],
+  ["What can you catch but not throw?", 'cold', 'a cold'],
+  ["What has one eye but can't see?", 'needle'],
+  ["What has hands but can't clap?", 'clock', 'watch'],
+  ["What has a neck but no head?", 'bottle'],
+  ["What gets bigger the more you take away from it?", 'hole'],
+  ["What goes up but never comes down?", 'age', 'your age'],
+  ["What has a thumb and four fingers but is not alive?", 'glove'],
+  ["What has many teeth but can't bite?", 'comb', 'zip', 'zipper', 'saw'],
+  ["What can travel all around the world while staying in a corner?", 'stamp', 'postage stamp'],
+  ["What has a head and a tail but no body?", 'coin'],
+  ["The more of this there is, the less you see. What is it?", 'darkness', 'dark', 'fog'],
+  ["What can fill a room but takes up no space?", 'light'],
+  ["What belongs to you, but other people use it more than you do?", 'name', 'your name'],
+  ["What runs all around a back yard yet never moves?", 'fence'],
+  ["What has legs but doesn't walk?", 'table', 'chair'],
+  ["What can you keep after giving it to someone?", 'word', 'your word', 'promise'],
+  ["I'm light as a feather, yet the strongest person can't hold me for five minutes. What am I?", 'breath', 'your breath'],
+  ["What has words but never speaks?", 'book'],
+  ["What runs but never walks, has a mouth but never talks, has a bed but never sleeps?", 'river', 'stream'],
+  ["What can you break, even if you never pick it up or touch it?", 'promise', 'silence', 'record', 'heart'],
+  ["Forward I am heavy, backward I am not. What am I?", 'ton'],
+  ["What comes once in a minute, twice in a moment, but never in a thousand years?", 'm', 'letter m', 'the letter m'],
+  ["I have cities but no houses, forests but no trees, and water but no fish. What am I?", 'map'],
+  ["What is always in front of you but can't be seen?", 'future', 'the future'],
+  ["What goes through cities and fields but never moves?", 'road'],
+  ["What is so fragile that saying its name breaks it?", 'silence'],
+  ["I shave every day, but my beard stays the same. What am I?", 'barber'],
+  ["What has 13 hearts but no other organs?", 'deck of cards', 'pack of cards', 'cards', 'deck', 'pack'],
+  ["What can't talk but will reply when spoken to?", 'echo'],
+  ["What has one head, one foot and four legs?", 'bed'],
+  ["What kind of band never plays music?", 'rubber band', 'elastic band', 'rubber', 'elastic'],
+  ["What starts with T, ends with T, and has T in it?", 'teapot'],
+  ["What building has the most stories?", 'library'],
+  ["The more you take, the more you leave behind. What are they?", 'footsteps', 'steps', 'footprints'],
+  ["What has a bottom at the top?", 'leg', 'legs', 'your legs'],
+  ["What gets sharper the more you use it?", 'brain', 'mind', 'your brain'],
+  ["What can run but never walks, and often murmurs but never talks?", 'stream', 'river', 'brook'],
+  ["What has four wheels and flies?", 'rubbish truck', 'garbage truck', 'bin lorry', 'dustcart', 'rubbish lorry', 'garbage lorry', 'dustbin lorry'],
+  ["Where does today come before yesterday?", 'dictionary', 'the dictionary'],
+  ["What invention lets you look right through a wall?", 'window'],
+  ["If you've got me, you want to share me; if you share me, you haven't got me. What am I?", 'secret', 'a secret'],
+  ["What goes up and down but doesn't move?", 'stairs', 'staircase', 'temperature', 'steps'],
+  ["What can you hold in your right hand but never in your left?", 'left hand', 'your left hand', 'left elbow', 'your left elbow'],
+  ["What is black when you buy it, red when you use it, and grey when you throw it away?", 'charcoal', 'coal'],
+  ["What has an eye but cannot see, and spins with fury through the sea and sky?", 'hurricane', 'storm', 'cyclone', 'typhoon', 'tornado'],
+  ["What comes down but never goes up?", 'rain'],
+  ["I follow you all day long, but vanish at night. What am I?", 'shadow', 'your shadow'],
+  ["What has a ring but no finger?", 'telephone', 'phone', 'bell'],
+  ["What tastes better than it smells?", 'tongue', 'your tongue'],
+  ["What can be cracked, made, told and played?", 'joke'],
+  ["What five-letter word becomes shorter when you add two letters to it?", 'short'],
+  ["The person who makes it sells it. The person who buys it never uses it. The person who uses it never sees it. What is it?", 'coffin'],
+  ["What has a spine but no bones?", 'book'],
+  ["I go in hard, come out soft, and am never the same after a good blow. What am I?", 'gum', 'chewing gum', 'bubble gum'],
+  ["What has many keys but opens no doors, and a space but no room?", 'keyboard', 'computer keyboard'],
+  ["Feed me and I live, give me a drink and I die. What am I?", 'fire'],
+  ["What word is spelled wrong in every dictionary?", 'wrong'],
+  ["What tree can you carry in your hand?", 'palm'],
+  ["What has a bark but no bite?", 'tree'],
+  ["What goes up when the rain comes down?", 'umbrella', 'brolly'],
+  ["What walks on four legs in the morning, two legs at noon and three legs in the evening?", 'human', 'man', 'person', 'people', 'humans', 'a person'],
+  ["What can you hear but never see or touch, even though you control it?", 'voice', 'your voice'],
+  ["What is easy to get into but hard to get out of?", 'trouble', 'debt'],
+  ["What has a neck and two arms but no hands?", 'shirt', 'jumper', 'sweater', 'tshirt', 't shirt', 'jacket', 'coat'],
+  ["What kind of room has no doors or windows?", 'mushroom'],
+  ["What has lots of eyes but can't see?", 'potato'],
+  ["What is white when it's dirty and black when it's clean?", 'blackboard', 'chalkboard'],
+  ["What has a heart that doesn't beat?", 'artichoke', 'deck of cards'],
+  ["What has lots of needles but never sews?", 'pine tree', 'christmas tree', 'pine', 'fir tree', 'fir', 'cactus', 'porcupine', 'hedgehog'],
+  ["What do you throw out when you want to use it, but take in when you don't?", 'anchor'],
+  ["What has an ear but cannot hear?", 'corn', 'ear of corn', 'corn on the cob', 'cob', 'maize', 'wheat'],
+  ["What is always coming but never arrives?", 'tomorrow'],
+  ["I have branches, but no fruit, trunk or leaves. What am I?", 'bank'],
+  ["What do you call a bear with no teeth?", 'gummy bear'],
+  ["Which weighs more: a kilo of feathers or a kilo of bricks?", 'neither', 'same', 'they weigh the same', 'the same', 'both', 'equal', 'same weight', 'neither of them'],
+  ["What appears twice in a corner, once in a room, never in a house, but once in a shelter?", 'r', 'letter r', 'the letter r'],
+  ["What can you serve but never eat?", 'tennis ball', 'ball', 'volleyball', 'shuttlecock'],
+  ["What's black and white and read all over?", 'newspaper', 'paper'],
+  ["I'm taken from a mine and shut in a wooden case, never released, yet used by almost everybody. What am I?", 'pencil lead', 'lead', 'graphite', 'pencil'],
+  ["What starts with E, ends with E, and usually contains only one letter?", 'envelope'],
+  ["What is at the end of a rainbow?", 'w', 'letter w', 'the letter w'],
+  ["What has a head like a cat, feet like a cat, a tail like a cat, but isn't a cat?", 'kitten'],
+  ["What flies without wings?", 'time'],
+  ["Poor people have it. Rich people need it. If you eat it, you die. What is it?", 'nothing'],
+  ["What two things can you never eat for breakfast?", 'lunch and dinner', 'lunch and supper', 'dinner and lunch', 'supper and lunch', 'lunch dinner', 'dinner lunch'],
+  ["What has a foot but no legs?", 'snail', 'ruler'],
+  ["What do you buy to eat off but never eat?", 'plate', 'dish', 'bowl'],
+  ["If you drop me I'm sure to crack, but smile at me and I'll smile back. What am I?", 'mirror'],
+  ["I live alone in a little house with no doors or windows, and to go out I must break through the wall. What am I?", 'chick', 'chicken', 'baby bird', 'bird', 'baby chick'],
+  ["What has six faces and twenty-one eyes, but can't see?", 'dice', 'die'],
+  ["Mary's father has five daughters: Nana, Nene, Nini and Nono. What is the fifth daughter called?", 'mary'],
+  ["Which travels faster, heat or cold?", 'heat'],
+  ["What is the beginning of eternity, the end of time and space?", 'e', 'letter e', 'the letter e'],
+];
+
+const $ = id => document.getElementById(id);
+let deck = [], cur, hints, over, n = 0;
+let score = 0, streak = 0;
+let best = +(localStorage.getItem('riddles-best') || 0);
+$('best').textContent = best;
+
+// Lowercase, letters/digits/spaces only, drop a leading article and a trailing plural "s".
+function norm(s) {
+  return s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()
+    .replace(/^(a|an|the) /, '').replace(/s$/, '');
+}
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function next() {
+  if (!deck.length) deck = shuffle(RIDDLES.slice());
+  cur = deck.pop();
+  hints = 0;
+  over = false;
+  n++;
+  $('num').textContent = 'RIDDLE ' + n;
+  $('riddle').textContent = cur[0];
+  $('clue').textContent = '';
+  $('msg').textContent = '';
+  $('msg').className = '';
+  $('guess').value = '';
+  $('guess').disabled = false;
+  $('hintBtn').disabled = false;
+  $('giveBtn').disabled = false;
+  $('next').classList.remove('show');
+  $('guess').focus();
+}
+
+function clue() {
+  const word = cur[1];
+  return [...word].map((c, i) => c === ' ' ? ' ' : (hints >= 2 && i === 0 ? c.toUpperCase() : '_')).join(' ');
+}
+
+function hint() {
+  if (over || hints >= 2) return;
+  hints++;
+  $('clue').textContent = clue();
+  if (hints >= 2) $('hintBtn').disabled = true;
+  $('guess').focus();
+}
+
+function guess(e) {
+  e.preventDefault();
+  if (over) return next();
+  const g = norm($('guess').value);
+  if (!g) return;
+  if (cur.slice(1).some(a => norm(a) === g)) return finish(true);
+  $('msg').textContent = 'Not quite — try again';
+  $('msg').className = 'no';
+  $('guess').select();
+}
+
+function finish(won) {
+  over = true;
+  const pts = won ? 3 - hints : 0;
+  score += pts;
+  streak = won ? streak + 1 : 0;
+  if (streak > best) { best = streak; localStorage.setItem('riddles-best', best); }
+  $('score').textContent = score;
+  $('streak').textContent = streak;
+  $('best').textContent = best;
+  $('clue').textContent = cur[1].toUpperCase();
+  $('msg').textContent = won ? `CORRECT! +${pts}` : 'THE ANSWER WAS…';
+  $('msg').className = won ? 'win' : 'lose';
+  $('guess').disabled = true;
+  $('guess').blur();
+  $('hintBtn').disabled = true;
+  $('giveBtn').disabled = true;
+  $('next').classList.add('show');
+}
+
+$('form').onsubmit = guess;
+$('hintBtn').onclick = hint;
+$('giveBtn').onclick = () => { if (!over) finish(false); };
+$('next').onclick = next;
+$('playBtn').onclick = () => { $('menu').classList.remove('show'); next(); };
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && over && e.target.tagName !== 'BUTTON' && !$('menu').classList.contains('show')) next();
+});
+</script>
+</body>
+</html>

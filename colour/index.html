@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>COLOUR BY NUMBERS</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: #0d0d0d; color: #eee; font-family: monospace; overflow: hidden;
+         user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
+  .menu-btn:active { background: rgba(255,255,255,0.2); }
+  button { font-family: monospace; }
+
+  /* gallery */
+  #gallery { position: fixed; inset: 0; overflow-y: auto; padding: 56px 12px calc(20px + env(safe-area-inset-bottom)); }
+  #gallery h1 { font-size: 24px; letter-spacing: 4px; color: #ffd166; text-align: center; margin-bottom: 4px; }
+  #gallery .sub { color: #888; font-size: 12px; text-align: center; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; max-width: 640px; margin: 0 auto; }
+  .card { position: relative; background: #1a1a2e; border: 1px solid #333; border-radius: 8px; padding: 8px;
+          display: flex; flex-direction: column; align-items: center; gap: 6px; color: #ccc; font-size: 12px; }
+  .card:active { background: #24243e; }
+  .card canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 4px; background: #fff; }
+  .card .done { position: absolute; top: 4px; left: 6px; color: #57cc99; font-size: 16px; }
+  .card .del { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; border: none; border-radius: 50%;
+               background: rgba(0,0,0,0.6); color: #ff6b6b; font: bold 14px monospace; }
+  .card.photo { justify-content: center; font-size: 13px; color: #ffd166; min-height: 130px; border-style: dashed; }
+  .card.photo span { font-size: 34px; }
+  #busy { text-align: center; color: #ffd166; margin-top: 10px; display: none; }
+
+  /* puzzle */
+  #play { position: fixed; inset: 0; display: none; flex-direction: column;
+          padding: 12px 8px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+  #play.show { display: flex; }
+  .bar { display: flex; align-items: center; gap: 8px; padding-right: 92px; min-height: 34px; }
+  .bar button { padding: 8px 10px; font: bold 12px monospace; background: #2a2a3a; color: #eee; border: 1px solid #444; border-radius: 6px; }
+  #title { flex: 1; font-size: 14px; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #pct { color: #ffd166; font-size: 14px; }
+  #boardWrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #board { touch-action: none; border-radius: 4px; }
+  #msg { text-align: center; color: #57cc99; font-size: 18px; font-weight: bold; min-height: 1.3em; }
+  #palette { display: flex; gap: 6px; overflow-x: auto; padding: 4px 2px 6px; justify-content: safe center; }
+  .sw { flex: 0 0 auto; width: 46px; height: 54px; border-radius: 8px; border: 3px solid #333; position: relative;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; font: bold 16px monospace; }
+  .sw small { font-size: 10px; font-weight: normal; opacity: 0.85; }
+  .sw.on { border-color: #ffd166; transform: translateY(-3px); }
+  .sw.fin { opacity: 0.35; }
+</style>
+</head>
+<body>
+<button class="menu-btn" onclick="window.location.href='../'">⊞ Menu</button>
+
+<div id="gallery">
+  <h1>COLOUR BY NUMBERS</h1>
+  <div class="sub">Pick a colour, then tap or drag over its numbers.</div>
+  <div class="grid" id="grid"></div>
+  <div id="busy">Making your puzzle…</div>
+  <input type="file" id="file" accept="image/*" hidden>
+</div>
+
+<div id="play">
+  <div class="bar">
+    <button id="backBtn">◀ BACK</button>
+    <div id="title"></div>
+    <div id="pct"></div>
+    <button id="resetBtn">RESET</button>
+  </div>
+  <div id="boardWrap"><canvas id="board"></canvas></div>
+  <div id="msg"></div>
+  <div id="palette"></div>
+</div>
+
+<script src="pictures.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+// A puzzle is { id, name, w, h, pal: [hex], cells: [paletteIndex or -1 for background] }.
+function fromPicture(p) {
+  const keys = Object.keys(p.pal);
+  const cells = [];
+  for (const row of p.rows) for (const ch of row) cells.push(ch === '.' ? -1 : keys.indexOf(ch));
+  return { id: p.id, name: p.name, w: p.rows[0].length, h: p.rows.length, pal: keys.map(k => p.pal[k]), cells };
+}
+const BUILTIN = PICTURES.map(fromPicture);
+const loadCustom = () => JSON.parse(localStorage.getItem('cbn-custom') || '[]');
+const saveCustom = list => localStorage.setItem('cbn-custom', JSON.stringify(list));
+const allPuzzles = () => [...loadCustom().reverse(), ...BUILTIN];
+
+// progress: string of '0'/'1' per cell
+function loadProgress(pz) {
+  const s = localStorage.getItem('cbn-' + pz.id);
+  return s && s.length === pz.cells.length ? [...s].map(c => c === '1') : pz.cells.map(() => false);
+}
+const saveProgress = (pz, done) => localStorage.setItem('cbn-' + pz.id, done.map(d => d ? '1' : '0').join(''));
+const isComplete = (pz, done) => pz.cells.every((c, i) => c < 0 || done[i]);
+
+function rgb(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+function lum(hex) { const [r, g, b] = rgb(hex); return 0.299 * r + 0.587 * g + 0.114 * b; }
+// faint grey hint of an unpainted cell, so thumbnails show the picture's shape
+function ghost(hex) { const v = Math.round(215 + lum(hex) * 35 / 255); return `rgb(${v},${v},${v})`; }
+
+// ---- gallery ----
+function renderGallery() {
+  const grid = $('grid');
+  grid.innerHTML = '';
+  const add = document.createElement('div');
+  add.className = 'card photo';
+  add.innerHTML = '<span>📷</span>FROM PHOTO';
+  add.onclick = () => $('file').click();
+  grid.appendChild(add);
+  const custom = new Set(loadCustom().map(c => c.id));
+  for (const pz of allPuzzles()) {
+    const done = loadProgress(pz);
+    const card = document.createElement('div');
+    card.className = 'card';
+    const cv = document.createElement('canvas');
+    cv.width = pz.w; cv.height = pz.h;
+    const c = cv.getContext('2d');
+    pz.cells.forEach((p, i) => {
+      c.fillStyle = p < 0 ? '#fff' : done[i] ? pz.pal[p] : ghost(pz.pal[p]);
+      c.fillRect(i % pz.w, Math.floor(i / pz.w), 1, 1);
+    });
+    card.appendChild(cv);
+    card.appendChild(document.createTextNode(pz.name));
+    if (isComplete(pz, done)) card.insertAdjacentHTML('beforeend', '<div class="done">✓</div>');
+    if (custom.has(pz.id)) {
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.textContent = '✕';
+      del.onclick = e => {
+        e.stopPropagation();
+        if (!confirm('Delete this photo puzzle?')) return;
+        saveCustom(loadCustom().filter(x => x.id !== pz.id));
+        localStorage.removeItem('cbn-' + pz.id);
+        renderGallery();
+      };
+      card.appendChild(del);
+    }
+    card.onclick = () => open(pz);
+    grid.appendChild(card);
+  }
+}
+
+// ---- photo → puzzle (downscale + k-means colour quantise) ----
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  $('file').value = '';
+  if (!f) return;
+  $('busy').style.display = 'block';
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(img.src);
+    const W = 24, H = Math.max(8, Math.min(32, Math.round(W * img.height / img.width)));
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const c = cv.getContext('2d');
+    // crop to the target aspect ratio (centre) when the photo is very tall
+    const srcH = Math.min(img.height, img.width * H / W);
+    c.drawImage(img, 0, (img.height - srcH) / 2, img.width, srcH, 0, 0, W, H);
+    const px = c.getImageData(0, 0, W, H).data;
+    const pts = [];
+    for (let i = 0; i < px.length; i += 4) pts.push([px[i], px[i + 1], px[i + 2]]);
+    const { centres, assign } = kmeans(pts, 10);
+    // order colours dark → light and drop empty clusters
+    const used = centres.map((col, k) => ({ col, k, n: assign.filter(a => a === k).length }))
+      .filter(x => x.n > 0).sort((a, b) => (a.col[0] * .3 + a.col[1] * .59 + a.col[2] * .11) - (b.col[0] * .3 + b.col[1] * .59 + b.col[2] * .11));
+    const remap = {};
+    used.forEach((u, i) => { remap[u.k] = i; });
+    const hex = v => '#' + v.map(x => Math.round(x).toString(16).padStart(2, '0')).join('');
+    const list = loadCustom();
+    const pz = { id: 'photo-' + Date.now(), name: 'Photo ' + (list.length + 1), w: W, h: H,
+                 pal: used.map(u => hex(u.col)), cells: assign.map(a => remap[a]) };
+    list.push(pz);
+    try { saveCustom(list); } catch (_) { alert('Storage full — delete an old photo puzzle first.'); }
+    $('busy').style.display = 'none';
+    renderGallery();
+    open(pz);
+  };
+  img.onerror = () => { $('busy').style.display = 'none'; alert("Couldn't read that image."); };
+  img.src = URL.createObjectURL(f);
+};
+function kmeans(pts, k) {
+  // seed with k points spread across the brightness range
+  const sorted = [...pts].sort((a, b) => (a[0] + a[1] + a[2]) - (b[0] + b[1] + b[2]));
+  let centres = Array.from({ length: k }, (_, i) => [...sorted[Math.floor((i + 0.5) * sorted.length / k)]]);
+  let assign = [];
+  for (let iter = 0; iter < 12; iter++) {
+    assign = pts.map(p => {
+      let best = 0, bd = Infinity;
+      centres.forEach((c, j) => {
+        const d = (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2;
+        if (d < bd) { bd = d; best = j; }
+      });
+      return best;
+    });
+    const sum = centres.map(() => [0, 0, 0, 0]);
+    pts.forEach((p, i) => { const s = sum[assign[i]]; s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3]++; });
+    centres = sum.map((s, j) => s[3] ? [s[0] / s[3], s[1] / s[3], s[2] / s[3]] : centres[j]);
+  }
+  return { centres, assign };
+}
+
+// ---- play ----
+const board = $('board');
+const ctx = board.getContext('2d');
+let pz = null, done = [], sel = 0, cell = 20, finished = false;
+
+function open(p) {
+  pz = p;
+  done = loadProgress(pz);
+  finished = isComplete(pz, done);
+  sel = firstUnfinished(0);
+  $('title').textContent = pz.name;
+  $('gallery').style.display = 'none';
+  $('play').classList.add('show');
+  $('msg').textContent = finished ? '★ FINISHED ★' : '';
+  buildPalette();
+  sizeBoard();
+}
+function remaining(k) { let n = 0; pz.cells.forEach((c, i) => { if (c === k && !done[i]) n++; }); return n; }
+function firstUnfinished(from) {
+  for (let j = 0; j < pz.pal.length; j++) {
+    const k = (from + j) % pz.pal.length;
+    if (remaining(k)) return k;
+  }
+  return 0;
+}
+function buildPalette() {
+  const box = $('palette');
+  box.innerHTML = '';
+  pz.pal.forEach((hex, k) => {
+    const left = remaining(k);
+    const b = document.createElement('button');
+    b.className = 'sw' + (k === sel ? ' on' : '') + (left ? '' : ' fin');
+    b.style.background = hex;
+    b.style.color = lum(hex) > 150 ? '#222' : '#fff';
+    b.innerHTML = `${k + 1}<small>${left ? left : '✓'}</small>`;
+    b.onclick = () => { sel = k; buildPalette(); draw(); };
+    box.appendChild(b);
+  });
+  const on = box.querySelector('.on');
+  if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  const total = pz.cells.filter(c => c >= 0).length;
+  const got = pz.cells.filter((c, i) => c >= 0 && done[i]).length;
+  $('pct').textContent = Math.floor(100 * got / total) + '%';
+}
+function sizeBoard() {
+  const wrap = $('boardWrap').getBoundingClientRect();
+  cell = Math.max(4, Math.floor(Math.min(wrap.width / pz.w, wrap.height / pz.h)));
+  const dpr = window.devicePixelRatio || 1;
+  board.style.width = cell * pz.w + 'px';
+  board.style.height = cell * pz.h + 'px';
+  board.width = Math.round(cell * pz.w * dpr);
+  board.height = Math.round(cell * pz.h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+function draw() {
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, cell * pz.w, cell * pz.h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `${Math.max(7, Math.floor(cell * (pz.pal.length > 9 ? 0.45 : 0.55)))}px monospace`;
+  pz.cells.forEach((p, i) => {
+    const x = (i % pz.w) * cell, y = Math.floor(i / pz.w) * cell;
+    if (p < 0) return;
+    if (done[i]) {
+      ctx.fillStyle = pz.pal[p];
+      ctx.fillRect(x, y, cell, cell);
+      return;
+    }
+    if (p === sel && !finished) {
+      ctx.fillStyle = '#bcd4ff';
+      ctx.fillRect(x, y, cell, cell);
+    }
+    ctx.strokeStyle = '#ddd';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
+    if (cell >= 9) {
+      ctx.fillStyle = p === sel ? '#1d3f8a' : '#999';
+      ctx.fillText(p + 1, x + cell / 2, y + cell / 2 + 1);
+    }
+  });
+}
+function paintAt(e) {
+  const r = board.getBoundingClientRect();
+  const cx = Math.floor((e.clientX - r.left) / cell), cy = Math.floor((e.clientY - r.top) / cell);
+  if (cx < 0 || cy < 0 || cx >= pz.w || cy >= pz.h) return;
+  const i = cy * pz.w + cx;
+  if (pz.cells[i] !== sel || done[i]) return;
+  done[i] = true;
+  ctx.fillStyle = pz.pal[sel];
+  ctx.fillRect(cx * cell, cy * cell, cell, cell);
+  dirty = true;
+}
+let painting = false, dirty = false;
+board.addEventListener('pointerdown', e => {
+  if (finished) return;
+  painting = true;
+  board.setPointerCapture(e.pointerId);
+  paintAt(e);
+});
+board.addEventListener('pointermove', e => { if (painting) paintAt(e); });
+function stopPainting() {
+  if (!painting) return;
+  painting = false;
+  if (!dirty) return;
+  dirty = false;
+  saveProgress(pz, done);
+  if (isComplete(pz, done)) {
+    finished = true;
+    $('msg').textContent = '★ FINISHED ★';
+    if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
+  } else if (!remaining(sel)) {
+    sel = firstUnfinished(sel + 1);
+  }
+  buildPalette();
+  draw();
+}
+board.addEventListener('pointerup', stopPainting);
+board.addEventListener('pointercancel', stopPainting);
+window.addEventListener('resize', () => { if (pz && $('play').classList.contains('show')) sizeBoard(); });
+
+$('backBtn').onclick = () => {
+  $('play').classList.remove('show');
+  $('gallery').style.display = '';
+  renderGallery();
+};
+$('resetBtn').onclick = () => {
+  if (!confirm('Clear all colouring on this picture?')) return;
+  localStorage.removeItem('cbn-' + pz.id);
+  open(pz);
+};
+
+renderGallery();
+</script>
+</body>
+</html>
