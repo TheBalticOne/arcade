@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>DRAW &amp; GUESS</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: #0d0d0d; color: #eee; font-family: monospace; overflow: hidden;
+         user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  .menu-btn { position: fixed; top: 12px; right: 12px; z-index: 1000; padding: 8px 12px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; cursor: pointer; font-size: 12px; border-radius: 4px; font-family: monospace; }
+  .menu-btn:active { background: rgba(255,255,255,0.2); }
+  .screen { position: fixed; inset: 0; background: #0d0d0d; z-index: 500; display: none;
+            flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+            padding: 56px 20px calc(20px + env(safe-area-inset-bottom)); }
+  .screen.show { display: flex; }
+  h1 { font-size: 30px; letter-spacing: 5px; color: #ffd166; text-align: center; }
+  h2 { font-size: 20px; letter-spacing: 3px; color: #8ecae6; text-align: center; }
+  p { color: #aaa; font-size: 13px; text-align: center; max-width: 320px; line-height: 1.5; }
+  button { font-family: monospace; }
+  .big { width: 260px; padding: 14px; font: bold 16px monospace; border: none; border-radius: 6px;
+         background: #ffd166; color: #222; }
+  .big:active { filter: brightness(0.85); }
+  .big.alt { background: #2a2a3a; color: #eee; border: 1px solid #444; }
+  .big.go { background: #57cc99; }
+  .seg { display: flex; gap: 6px; }
+  .seg button { min-width: 56px; padding: 10px 12px; font: bold 15px monospace; color: #eee;
+                background: #2a2a3a; border: 1px solid #444; border-radius: 6px; }
+  .seg button.on { background: #ffd166; color: #222; border-color: #ffd166; }
+  .label { font-size: 12px; color: #888; letter-spacing: 2px; margin-bottom: -6px; }
+  .scores { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 340px; }
+  .scores div { padding: 8px 12px; border-radius: 6px; background: #1a1a2e; font-size: 14px; border: 2px solid transparent; }
+  .scores div b { font-size: 18px; margin-left: 6px; }
+  .scores div.cur { border-color: #ffd166; }
+  #word { font-size: clamp(28px, 10vw, 46px); font-weight: bold; color: #fff; text-align: center;
+          letter-spacing: 2px; padding: 18px 10px; min-height: 1.4em; }
+  #wordPts { color: #ffd166; font-size: 14px; }
+
+  /* drawing screen */
+  #draw { position: fixed; inset: 0; display: none; flex-direction: column; gap: 8px;
+          padding: 12px 8px calc(10px + env(safe-area-inset-bottom)); }
+  #draw.show { display: flex; }
+  .bar { display: flex; align-items: center; gap: 10px; padding-right: 92px; min-height: 36px; }
+  #timer { font-size: 28px; font-weight: bold; color: #57cc99; min-width: 2.4em; }
+  #timer.low { color: #ff6b6b; }
+  #teamName { font-size: 14px; color: #aaa; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #peek { padding: 8px 10px; font: bold 13px monospace; background: #2a2a3a; color: #eee; border: 1px solid #444; border-radius: 6px; }
+  #peekWord { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); z-index: 50;
+              background: #ffd166; color: #222; font: bold 22px monospace; padding: 10px 18px;
+              border-radius: 8px; display: none; white-space: nowrap; }
+  #peekWord.show { display: block; }
+  #padWrap { flex: 1; min-height: 0; position: relative; }
+  #pad { position: absolute; inset: 0; width: 100%; height: 100%; background: #fff; border-radius: 8px; touch-action: none; }
+  .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .dot { width: 32px; height: 32px; border-radius: 50%; border: 3px solid #333; }
+  .dot.on { border-color: #ffd166; transform: scale(1.12); }
+  .tool { height: 34px; padding: 0 10px; font: bold 14px monospace; background: #2a2a3a; color: #eee; border: 1px solid #444; border-radius: 6px; }
+  .tool.on { background: #ffd166; color: #222; border-color: #ffd166; }
+  .actions { display: flex; gap: 8px; }
+  .actions button { flex: 1; padding: 13px; font: bold 16px monospace; border: none; border-radius: 6px; }
+  #gotIt { background: #57cc99; color: #102a1c; flex: 2; }
+  #giveUp { background: #2a2a3a; color: #aaa; border: 1px solid #444; }
+  .teamInputs { display: flex; flex-direction: column; gap: 8px; }
+  .teamInputs input { width: 260px; padding: 10px; font: bold 15px monospace; background: #1a1a2e; color: #eee;
+                      border: 1px solid #444; border-radius: 6px; text-align: center; }
+</style>
+</head>
+<body>
+<button class="menu-btn" onclick="window.location.href='../'">⊞ Menu</button>
+
+<div class="screen show" id="setup">
+  <h1>DRAW &amp; GUESS</h1>
+  <p>One phone, teams take turns. The drawer sketches a secret word and their team shouts guesses before time runs out.</p>
+  <div class="label">TEAMS</div>
+  <div class="seg" id="teamSeg"></div>
+  <div class="teamInputs" id="teamInputs"></div>
+  <div class="label">SECONDS PER TURN</div>
+  <div class="seg" id="timeSeg"></div>
+  <button class="big" id="startBtn">START GAME</button>
+</div>
+
+<div class="screen" id="handoff">
+  <h2 id="handTitle"></h2>
+  <p>Pass the phone to this team's drawer. Everyone else, look away!</p>
+  <div class="scores" id="scores"></div>
+  <button class="big" id="drawerBtn">I'M THE DRAWER</button>
+  <button class="big alt" id="newGameBtn">NEW GAME</button>
+</div>
+
+<div class="screen" id="pick">
+  <div class="label">YOUR WORD</div>
+  <div id="word"></div>
+  <div id="wordPts"></div>
+  <div class="label">DIFFERENT WORD</div>
+  <div class="seg" id="diffSeg"></div>
+  <button class="big go" id="goBtn">START DRAWING</button>
+  <p>No letters, numbers or talking. Hold 👁 while drawing to check the word.</p>
+</div>
+
+<div class="screen" id="result">
+  <h1 id="resTitle"></h1>
+  <p>The word was</p>
+  <div id="resWord" style="font-size:30px;font-weight:bold;color:#fff;text-align:center"></div>
+  <div class="scores" id="resScores"></div>
+  <button class="big" id="nextBtn">NEXT TEAM</button>
+</div>
+
+<div id="draw">
+  <div class="bar">
+    <div id="timer">60</div>
+    <div id="teamName"></div>
+    <button id="peek">👁 HOLD</button>
+  </div>
+  <div id="peekWord"></div>
+  <div id="padWrap"><canvas id="pad"></canvas></div>
+  <div class="tools" id="tools"></div>
+  <div class="actions">
+    <button id="giveUp">PASS</button>
+    <button id="gotIt">✓ GOT IT!</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+const WORDS = {
+  easy: 'CAT DOG FISH SUN MOON STAR TREE HOUSE CAR BOAT APPLE BANANA HAT SHOE BALL CAKE ' +
+        'FLOWER BIRD SNAKE SPIDER CLOUD RAIN KITE BOOK CUP CHAIR TABLE BED DOOR KEY CLOCK ' +
+        'PIZZA EGG HEART TRAIN PLANE BICYCLE ROBOT GHOST CASTLE BRIDGE DUCK FROG PIG COW ' +
+        'GLASSES UMBRELLA CANDLE TEAPOT CARROT SOCK GUITAR DRUM BELL SNOWMAN RAINBOW TENT ' +
+        'MOUNTAIN ISLAND',
+  medium: 'GIRAFFE OCTOPUS PENGUIN DINOSAUR VOLCANO LIGHTHOUSE WATERFALL SKATEBOARD HELICOPTER ' +
+          'SUBMARINE TELESCOPE SCARECROW TRAFFIC_LIGHT FIREWORKS HAMBURGER POPCORN SANDCASTLE ' +
+          'WINDMILL SPACESHIP MERMAID DRAGON CROWN TREASURE_CHEST PIRATE ROLLERCOASTER CACTUS ' +
+          'IGLOO HAMMOCK LADDER MAGNET BALLOON PARACHUTE TORNADO JELLYFISH SCORPION KANGAROO ' +
+          'BUTTERFLY TOOTHBRUSH SCISSORS VACUUM_CLEANER WASHING_MACHINE ALARM_CLOCK FERRIS_WHEEL ' +
+          'HOT_AIR_BALLOON CAMPFIRE TOASTER WHEELBARROW SUNGLASSES ANCHOR COMPASS MICROSCOPE',
+  hard: 'SLEEPWALKING HOMESICK SUNBURN TRAFFIC_JAM BRAIN_FREEZE STAGE_FRIGHT TIME_TRAVEL ' +
+        'GRAVITY ECHO SHADOW GOSSIP JEALOUS DEJA_VU HICCUPS SNEEZING JUGGLING HIBERNATION ' +
+        'SKYDIVING BIRTHDAY_PARTY FIRST_DATE LOST_LUGGAGE BAD_HAIR_DAY HOT_POTATO SURPRISE ' +
+        'MIDNIGHT SILENCE BLACKOUT EVOLUTION RECYCLING PHOTOSYNTHESIS DAYDREAM INVISIBLE ' +
+        'HAUNTED_HOUSE BROKEN_HEART ROAD_TRIP SPEED_LIMIT TIGHTROPE STRESS WIFI LAUGHTER ' +
+        'MONDAY_MORNING SELFIE NIGHTMARE GRAVEYARD_SHIFT FOOD_FIGHT TEAMWORK DIET PEER_PRESSURE',
+};
+const POINTS = { easy: 1, medium: 2, hard: 3 };
+const decks = {};
+function drawWord(level) {
+  if (!decks[level] || !decks[level].length) {
+    decks[level] = WORDS[level].split(/\s+/).filter(Boolean).map(w => w.replace(/_/g, ' '));
+    for (let i = decks[level].length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [decks[level][i], decks[level][j]] = [decks[level][j], decks[level][i]];
+    }
+  }
+  return decks[level].pop();
+}
+
+// ---- setup ----
+let nTeams = 2, seconds = 60;
+let teams = [], turn = 0, word = '', level = 'medium';
+const TEAM_COLOURS = ['#ff6b6b', '#4ea8de', '#57cc99', '#c77dff'];
+
+function seg(el, values, get, set, fmt = v => v) {
+  el.innerHTML = '';
+  for (const v of values) {
+    const b = document.createElement('button');
+    b.textContent = fmt(v);
+    b.className = get() === v ? 'on' : '';
+    b.onclick = () => { set(v); seg(el, values, get, set, fmt); };
+    el.appendChild(b);
+  }
+}
+function renderTeamInputs() {
+  const box = $('teamInputs');
+  const old = [...box.querySelectorAll('input')].map(i => i.value);
+  box.innerHTML = '';
+  for (let i = 0; i < nTeams; i++) {
+    const inp = document.createElement('input');
+    inp.maxLength = 14;
+    inp.placeholder = 'TEAM ' + (i + 1);
+    inp.value = old[i] || '';
+    inp.style.borderColor = TEAM_COLOURS[i];
+    box.appendChild(inp);
+  }
+}
+seg($('teamSeg'), [2, 3, 4], () => nTeams, v => { nTeams = v; renderTeamInputs(); });
+seg($('timeSeg'), [45, 60, 90], () => seconds, v => { seconds = v; });
+renderTeamInputs();
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('show', s.id === id));
+  $('draw').classList.toggle('show', id === 'draw');
+}
+
+$('startBtn').onclick = () => {
+  teams = [...$('teamInputs').querySelectorAll('input')].map((inp, i) => ({
+    name: inp.value.trim().toUpperCase() || 'TEAM ' + (i + 1), score: 0, colour: TEAM_COLOURS[i],
+  }));
+  turn = 0;
+  handoff();
+};
+$('newGameBtn').onclick = () => show('setup');
+
+function renderScores(el) {
+  el.innerHTML = '';
+  teams.forEach((t, i) => {
+    const d = document.createElement('div');
+    d.style.color = t.colour;
+    if (i === turn) d.className = 'cur';
+    d.innerHTML = `${t.name}<b>${t.score}</b>`;
+    el.appendChild(d);
+  });
+}
+
+function handoff() {
+  const t = teams[turn];
+  $('handTitle').textContent = t.name + ' TO DRAW';
+  $('handTitle').style.color = t.colour;
+  renderScores($('scores'));
+  show('handoff');
+}
+
+// ---- word pick ----
+function newWord(l) {
+  level = l;
+  word = drawWord(l);
+  $('word').textContent = word;
+  $('wordPts').textContent = `${l.toUpperCase()} · ${POINTS[l]} POINT${POINTS[l] > 1 ? 'S' : ''}`;
+  seg($('diffSeg'), ['easy', 'medium', 'hard'], () => level, newWord, v => v.toUpperCase());
+}
+$('drawerBtn').onclick = () => { newWord(level); show('pick'); };
+
+// ---- drawing ----
+const pad = $('pad');
+const ctx = pad.getContext('2d');
+const COLOURS = ['#111', '#e63946', '#1d70d6', '#2a9d4b', '#f4b400', '#8b5a2b', '#ff7eb6'];
+let colour = COLOURS[0], thick = false, erasing = false;
+let strokes = [], cur = null;
+
+function buildTools() {
+  const box = $('tools');
+  box.innerHTML = '';
+  for (const c of COLOURS) {
+    const d = document.createElement('button');
+    d.className = 'dot' + (!erasing && c === colour ? ' on' : '');
+    d.style.background = c;
+    d.onclick = () => { colour = c; erasing = false; buildTools(); };
+    box.appendChild(d);
+  }
+  const tool = (label, on, fn) => {
+    const b = document.createElement('button');
+    b.className = 'tool' + (on ? ' on' : '');
+    b.textContent = label;
+    b.onclick = fn;
+    box.appendChild(b);
+  };
+  tool(thick ? '● THICK' : '• THIN', false, () => { thick = !thick; buildTools(); });
+  tool('ERASE', erasing, () => { erasing = !erasing; buildTools(); });
+  tool('↶', false, () => { strokes.pop(); redraw(); });
+  tool('✕', false, () => { strokes = []; redraw(); });
+}
+
+function sizePad() {
+  const r = pad.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  pad.width = Math.round(r.width * dpr);
+  pad.height = Math.round(r.height * dpr);
+  redraw();
+}
+// Points are stored as fractions of the shorter side so a resize/rotation keeps the drawing.
+function unit() { return Math.min(pad.width, pad.height); }
+function drawStroke(s) {
+  const u = unit();
+  ctx.strokeStyle = s.c;
+  ctx.fillStyle = s.c;
+  ctx.lineWidth = s.w * u;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  const p = s.pts;
+  if (p.length === 1) {
+    ctx.beginPath();
+    ctx.arc(p[0][0] * u, p[0][1] * u, s.w * u / 2, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(p[0][0] * u, p[0][1] * u);
+  for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0] * u, p[i][1] * u);
+  ctx.stroke();
+}
+function redraw() {
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, pad.width, pad.height);
+  for (const s of strokes) drawStroke(s);
+}
+function pos(e) {
+  const r = pad.getBoundingClientRect();
+  const dpr = pad.width / r.width;
+  const u = unit();
+  return [(e.clientX - r.left) * dpr / u, (e.clientY - r.top) * dpr / u];
+}
+pad.addEventListener('pointerdown', e => {
+  if (!running) return;
+  pad.setPointerCapture(e.pointerId);
+  cur = { c: erasing ? '#fff' : colour, w: erasing ? 0.08 : (thick ? 0.025 : 0.01), pts: [pos(e)] };
+  strokes.push(cur);
+  drawStroke(cur);
+});
+pad.addEventListener('pointermove', e => {
+  if (!cur) return;
+  cur.pts.push(pos(e));
+  const u = unit(), p = cur.pts, n = p.length;
+  ctx.strokeStyle = cur.c;
+  ctx.lineWidth = cur.w * u;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(p[n - 2][0] * u, p[n - 2][1] * u);
+  ctx.lineTo(p[n - 1][0] * u, p[n - 1][1] * u);
+  ctx.stroke();
+});
+const endStroke = () => { cur = null; };
+pad.addEventListener('pointerup', endStroke);
+pad.addEventListener('pointercancel', endStroke);
+window.addEventListener('resize', () => { if ($('draw').classList.contains('show')) sizePad(); });
+
+// peek at the word (press and hold)
+const peekOn = e => { e.preventDefault(); $('peekWord').textContent = word; $('peekWord').classList.add('show'); };
+const peekOff = () => $('peekWord').classList.remove('show');
+$('peek').addEventListener('pointerdown', peekOn);
+$('peek').addEventListener('pointerup', peekOff);
+$('peek').addEventListener('pointerleave', peekOff);
+$('peek').addEventListener('pointercancel', peekOff);
+
+// ---- timer ----
+let running = false, endAt = 0, tick = null;
+function beep(freq, dur) {
+  try {
+    const ac = beep.ac || (beep.ac = new (window.AudioContext || window.webkitAudioContext)());
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = freq;
+    g.gain.value = 0.15;
+    o.connect(g).connect(ac.destination);
+    o.start();
+    o.stop(ac.currentTime + dur);
+  } catch (_) { /* no audio */ }
+}
+$('goBtn').onclick = () => {
+  strokes = [];
+  erasing = false;
+  colour = COLOURS[0];
+  buildTools();
+  $('teamName').textContent = teams[turn].name;
+  $('teamName').style.color = teams[turn].colour;
+  show('draw');
+  sizePad();
+  running = true;
+  endAt = Date.now() + seconds * 1000;
+  beep(660, 0.12);
+  let lastShown = -1;
+  clearInterval(tick);
+  tick = setInterval(() => {
+    const left = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+    if (left !== lastShown) {
+      lastShown = left;
+      $('timer').textContent = left;
+      $('timer').classList.toggle('low', left <= 10);
+      if (left <= 5 && left > 0) beep(880, 0.06);
+    }
+    if (left === 0) finish(false);
+  }, 100);
+};
+
+function finish(won, passed) {
+  if (!running) return;
+  running = false;
+  cur = null;
+  clearInterval(tick);
+  peekOff();
+  const t = teams[turn];
+  if (won) {
+    t.score += POINTS[level];
+    beep(990, 0.2);
+  } else {
+    beep(220, 0.4);
+    if (navigator.vibrate) navigator.vibrate(300);
+  }
+  $('resTitle').textContent = won ? `+${POINTS[level]} ${t.name}!` : passed ? 'PASSED' : "TIME'S UP";
+  $('resTitle').style.color = won ? '#57cc99' : '#ff6b6b';
+  $('resWord').textContent = word;
+  renderScores($('resScores'));
+  show('result');
+}
+$('gotIt').onclick = () => finish(true);
+$('giveUp').onclick = () => finish(false, true);
+$('nextBtn').onclick = () => { turn = (turn + 1) % teams.length; handoff(); };
+</script>
+</body>
+</html>
