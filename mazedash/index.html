@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Maze Dash</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #04050d; overflow: hidden; color: #fff;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  canvas { position: fixed; left: 0; top: 0; touch-action: none; }
+  .btn { position: fixed; top: calc(8px + env(safe-area-inset-top)); z-index: 10; padding: 6px 12px;
+    background: rgba(10,16,48,.75); color: #cfe0ff; border: 1px solid #3d7bff; border-radius: 6px;
+    font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  #menuBtn { right: 8px; }
+  #restartBtn { left: 8px; }
+  #hud { position: fixed; left: 0; right: 0; top: calc(46px + env(safe-area-inset-top)); padding: 0 16px; pointer-events: none; }
+  .row { display: flex; justify-content: space-between; }
+  .big { font-weight: 800; font-size: 24px; }
+  .small { font-size: 13px; opacity: .7; margin-top: 4px; }
+  #hint { position: fixed; left: 0; right: 0; bottom: calc(10px + env(safe-area-inset-bottom)); text-align: center;
+    font-size: 13px; opacity: .55; pointer-events: none; transition: opacity .4s; }
+  #panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, 90vw); z-index: 20;
+    background: rgba(4,5,13,.9); border: 2px solid #3d7bff; border-radius: 16px; padding: 24px 20px; text-align: center;
+    box-shadow: 0 0 24px #3d7bff88, inset 0 0 18px #3d7bff44; }
+  #panel h1 { font-size: 34px; color: #ffe44d; text-shadow: 0 0 14px #ff9a1a; letter-spacing: 1px; }
+  #panel h2 { font-size: 26px; color: #5dff9e; text-shadow: 0 0 12px #5dff9e; }
+  #panel p { font-size: 14px; line-height: 1.5; color: #cfe0ff; margin: 12px 0; }
+  #panel .stat { font-size: 20px; font-weight: 800; color: #fff; margin: 10px 0 2px; }
+  #panel .sub { font-size: 14px; color: #cfe0ff; opacity: .8; }
+  #panel .nb { color: #ffe44d; text-shadow: 0 0 10px #ff9a1a; opacity: 1; }
+  .pick { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 16px 0 2px; font-size: 22px; font-weight: 800; }
+  .pick button { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #3d7bff; background: #0a1030; color: #fff;
+    font-size: 18px; cursor: pointer; }
+  .pick button:disabled { opacity: .25; }
+  .act { display: flex; gap: 10px; justify-content: center; margin-top: 18px; }
+  .act button { flex: 1; padding: 12px; font-family: inherit; font-weight: 800; font-size: 17px; border-radius: 10px;
+    border: 2px solid #3d7bff; background: #0a1030; color: #fff; cursor: pointer; }
+  .act button.go { background: #ffe44d; color: #1a1200; border-color: #ffe44d; box-shadow: 0 0 16px #ff9a1a88; }
+  .link { margin-top: 14px; background: none; border: none; color: #8fb0ff; font-family: inherit; font-size: 13px;
+    text-decoration: underline; cursor: pointer; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="menuBtn" class="btn" onclick="window.location.href='../'">⊞ Menu</button>
+<button id="restartBtn" class="btn hidden">↻ Restart</button>
+<div id="hud">
+  <div class="row big"><span id="hMaze"></span><span id="hTime"></span></div>
+  <div class="row small"><span id="hDots"></span><span id="hBest"></span></div>
+</div>
+<div id="hint">SWIPE TO DASH</div>
+<div id="panel"></div>
+<script>
+'use strict';
+// Maze Dash: swipe to dash in a straight line until a wall. Rounded L-corners are bumpers that
+// bounce you round the bend; T-junction walls and dead ends stop you. Eat every dot, then hit the exit.
+
+const COL = { bg: '#04050d', wallFill: '#0a1030', wall: '#3d7bff', pellet: '#ffd7a8', hero: '#ffe44d',
+  heroEdge: '#fff6b8', bump: '#ff3fa8', exit: '#5dff9e', spike: '#ff5a2a' };
+const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const SPEED = 15, TRAIL_T = .28, STORE = 'mazedash-v1';
+const SIZES = [[6, 8], [6, 10], [8, 10], [8, 12], [8, 13], [8, 14]];
+
+const save = { unlocked: 1, best: {} };
+try { Object.assign(save, JSON.parse(localStorage.getItem(STORE))); } catch (e) {}
+const persist = () => { try { localStorage.setItem(STORE, JSON.stringify(save)); } catch (e) {} };
+
+// ---------- maze generation ----------
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+// Thin-wall maze: every cell is floor; pass[] holds a bit per open side (right, down, left, up).
+const dirBit = d => d[0] === 1 ? 1 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 8;
+function wrapMaze(W, H, pass) {
+  const M = { W, H, pass };
+  M.open = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+  M.pass = (x, y, d) => M.open(x, y) && (pass[y * W + x] & dirBit(d)) !== 0;
+  M.dirs = (x, y) => DIRS.filter(d => M.pass(x, y, d));
+  M.corner = (x, y) => {   // L-corner: exactly two open sides, at right angles -> bumper
+    const o = M.dirs(x, y);
+    return o.length === 2 && o[0][0] * o[1][0] + o[0][1] * o[1][1] === 0 ? o : null;
+  };
+  return M;
+}
+// One swipe: slide until a wall; at an L-corner arc round it. Returns the path (tile coords,
+// cell centres at +.5), events (cells entered / bumpers hit, by arc length) and where it stops.
+function glide(M, cx, cy, d) {
+  const pts = [[cx + .5, cy + .5]], ev = [], seen = new Set();
+  let s = 0, loop = false;
+  const push = (x, y) => { const p = pts[pts.length - 1]; s += Math.hypot(x - p[0], y - p[1]); pts.push([x, y]); };
+  for (;;) {
+    if (!M.pass(cx, cy, d)) break;
+    const nx = cx + d[0], ny = cy + d[1];
+    const key = nx + ',' + ny + ',' + d;
+    if (seen.has(key)) { loop = true; break; }
+    seen.add(key); cx = nx; cy = ny;
+    const c = M.corner(cx, cy);
+    if (c) {
+      const nd = c[0][0] === -d[0] && c[0][1] === -d[1] ? c[1] : c[0];
+      const ix = cx + .5 + (nd[0] - d[0]) * .5, iy = cy + .5 + (nd[1] - d[1]) * .5;  // inner corner
+      const a0 = Math.atan2(-nd[1], -nd[0]);
+      let da = Math.atan2(d[1], d[0]) - a0;
+      while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+      for (let i = 0; i <= 8; i++) {
+        const a = a0 + da * i / 8; push(ix + Math.cos(a) * .5, iy + Math.sin(a) * .5);
+        if (i === 4) ev.push({ s, x: cx, y: cy, bump: true });
+      }
+      d = nd; continue;
+    }
+    push(cx + .5, cy + .5); ev.push({ s, x: cx, y: cy });
+  }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, cum, ev, len: s, end: [cx, cy], dir: d, loop, s: 0, ei: 0, pi: 0 };
+}
+// Rest cells reachable by swiping from (sx,sy), with swipe depth. null if a glide loops forever
+// (cells no dash ever passes through are recorded so they get no dot).
+function analyse(M, sx, sy) {
+  const covered = new Uint8Array(M.W * M.H), depth = new Map([[sx + ',' + sy, 0]]), q = [[sx, sy]];
+  covered[sy * M.W + sx] = 1;
+  for (let qi = 0; qi < q.length; qi++) {
+    const [x, y] = q[qi], dd = depth.get(x + ',' + y);
+    for (const d of DIRS) {
+      if (!M.pass(x, y, d)) continue;
+      const r = glide(M, x, y, d);
+      if (r.loop) return null;
+      for (const e of r.ev) covered[e.y * M.W + e.x] = 1;
+      const k = r.end[0] + ',' + r.end[1];
+      if (!depth.has(k)) { depth.set(k, dd + 1); q.push(r.end); }
+    }
+  }
+  M.covered = covered;   // cells a dash can pass through (dots only go here)
+  return depth;
+}
+// With hazards hz: every rest cell you can safely reach must still have a safe route to the exit,
+// so no swipe can ever trap you. (Dots you skip past may be out of reach later - that's the route choice.)
+function hazardsFair(M, hz, start, exit, edges) {
+  const key = (x, y) => x + ',' + y, ek = key(...exit), fwd = new Map(), back = new Map();
+  for (const [from, list] of edges) {
+    const out = [];
+    for (const r of list) {
+      let to = r.end.join(',');
+      for (const e of r.ev) { if (e.bump) continue; const k = key(e.x, e.y);
+        if (k === ek) { to = ek; break; } if (hz[e.y * M.W + e.x]) { to = null; break; } }
+      if (to) { out.push(to); if (!back.has(to)) back.set(to, []); back.get(to).push(from); }
+    }
+    fwd.set(from, out);
+  }
+  const reach = new Set([key(...start)]), q = [key(...start)];
+  for (let i = 0; i < q.length; i++) for (const t of fwd.get(q[i]) || []) if (t !== ek && !reach.has(t)) { reach.add(t); q.push(t); }
+  const ok = new Set([ek]), bq = [ek];
+  for (let i = 0; i < bq.length; i++) for (const f of back.get(bq[i]) || []) if (!ok.has(f)) { ok.add(f); bq.push(f); }
+  for (const k of reach) if (!ok.has(k)) return false;
+  return true;
+}
+// Mirror-symmetric braided maze: DFS on the left half, mirrored, joined across the middle,
+// then some dead ends knocked through so there are loops and route choices.
+function tryMaze(W, H, R, n) {
+  const pass = new Uint8Array(W * H), half = W / 2;
+  const carve = (x, y, d) => {
+    for (const [mx, md] of [[x, d], [W - 1 - x, [-d[0], d[1]]]]) {
+      pass[y * W + mx] |= dirBit(md); pass[(y + md[1]) * W + mx + md[0]] |= dirBit([-md[0], -md[1]]);
+    }
+  };
+  const seen = new Uint8Array(W * H), start = [half - 1, H - 1], stack = [start];
+  seen[start[1] * W + start[0]] = 1;
+  while (stack.length) {
+    const [x, y] = stack[stack.length - 1];
+    const opts = DIRS.filter(([dx, dy]) => { const nx = x + dx, ny = y + dy; return nx >= 0 && nx < half && ny >= 0 && ny < H && !seen[ny * W + nx]; });
+    if (!opts.length) { stack.pop(); continue; }
+    const d = opts[Math.floor(R() * opts.length)];
+    carve(x, y, d); seen[(y + d[1]) * W + x + d[0]] = 1; stack.push([x + d[0], y + d[1]]);
+  }
+  for (let i = 0, joins = 1 + Math.floor(R() * 3); i < joins; i++) carve(half - 1, Math.floor(R() * H), [1, 0]);
+  const M = wrapMaze(W, H, pass);
+  for (let y = 0; y < H; y++) for (let x = 0; x < half; x++) {
+    if (M.dirs(x, y).length !== 1 || R() > .5) continue;
+    const opts = DIRS.filter(d => !M.pass(x, y, d) && M.open(x + d[0], y + d[1]));
+    if (opts.length) carve(x, y, opts[Math.floor(R() * opts.length)]);
+  }
+  const depth = analyse(M, ...start);
+  if (!depth) return null;
+  let exit = null, best = -1;   // exit: the dead end that takes the most swipes to reach
+  for (const [k, dd] of depth) {
+    const [x, y] = k.split(',').map(Number);
+    if (dd === 0 || M.dirs(x, y).length !== 1) continue;   // exit sits in a dead end, so you only reach it on purpose
+    const score = dd + R();
+    if (score > best) { best = score; exit = [x, y]; }
+  }
+  if (!exit) return null;
+  const edges = new Map();   // every glide from every rest cell, for the hazard check
+  for (const k of depth.keys()) { const [x, y] = k.split(',').map(Number);
+    edges.set(k, DIRS.filter(d => M.pass(x, y, d)).map(d => glide(M, x, y, d))); }
+  const hz = new Uint8Array(W * H);
+  if (!hazardsFair(M, hz, start, exit, edges)) return null;   // one-way trap even without spikes
+  const want = n < 2 ? 0 : Math.min(1 + Math.floor(n / 2), 9);
+  const cand = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
+    if (!M.corner(x, y) && !(x === start[0] && y === start[1]) && !(x === exit[0] && y === exit[1])
+        && Math.abs(x - start[0]) + Math.abs(y - start[1]) > 2) cand.push(y * W + x);
+  for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
+  let placed = 0;
+  for (const c of cand) {
+    if (placed >= want) break;
+    hz[c] = 1;
+    if (hazardsFair(M, hz, start, exit, edges)) placed++; else hz[c] = 0;
+  }
+  return { M, start, exit, hz };
+}
+function makeMaze(n) {
+  const [W, H] = SIZES[Math.min(n - 1, SIZES.length - 1)];
+  for (let k = 0; k < 500; k++) { const m = tryMaze(W, H, rng(n * 7919 + k * 104729), n); if (m) return m; }
+  throw new Error('no maze for ' + n);
+}
+
+// ---------- state ----------
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+const panel = $('panel'), hud = $('hud'), hint = $('hint');
+let level = Math.max(1, save.unlocked | 0), maze, dots, dotsTotal, dotsGot, state = 'title', score = 0, bonus = 0;
+let hero, run = null, queued = null, time = 0, started = false, winT = 0, hurtT = 0, clock = 0, newBest = false;
+let parts = [], trail = [], flashes = new Map();
+
+function loadLevel(n) {
+  level = n; maze = makeMaze(n);
+  const { M, start, exit, hz } = maze;
+  dots = new Uint8Array(M.W * M.H); dotsTotal = dotsGot = 0;
+  for (let i = 0; i < dots.length; i++) if (M.covered[i] && !hz[i]) dots[i] = 1;
+  for (const [x, y] of [start, exit]) dots[y * M.W + x] = 0;
+  for (const v of dots) dotsTotal += v;
+  hero = { cx: start[0], cy: start[1], x: start[0] + .5, y: start[1] + .5, ang: -Math.PI / 2, squash: 0, pop: 1 };
+  run = null; queued = null; time = 0; started = false; winT = 0; hurtT = 0;
+  parts = []; trail = []; flashes.clear();
+  layout();
+}
+
+// ---------- layout + static layer (walls, bumpers) ----------
+let T, ox, oy, DPR, VW, VH, CORR, WALLW, dotSpr, dotSz;
+const stat = document.createElement('canvas'), sg = stat.getContext('2d');
+const X = x => ox + x * T, Y = y => oy + y * T;
+
+function layout() {
+  DPR = Math.min(2, window.devicePixelRatio || 1); VW = window.innerWidth; VH = window.innerHeight;
+  cv.width = stat.width = Math.round(VW * DPR); cv.height = stat.height = Math.round(VH * DPR);
+  cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
+  const { M } = maze, top = hud.getBoundingClientRect().bottom + 12, bot = 40;
+  T = Math.floor(Math.min((VW - 20) / M.W, (VH - top - bot) / M.H, 64));
+  ox = Math.round((VW - M.W * T) / 2); oy = Math.round(top + (VH - top - bot - M.H * T) / 2);
+  CORR = T * .64; WALLW = Math.max(2, T * .05);
+  drawStatic();
+  // glowing dot sprite
+  const r = Math.max(2.5, T * .085); dotSz = Math.ceil(r * 6);
+  dotSpr = document.createElement('canvas'); dotSpr.width = dotSpr.height = Math.ceil(dotSz * DPR);
+  const dg = dotSpr.getContext('2d'); dg.scale(DPR, DPR);
+  dg.shadowColor = COL.pellet; dg.shadowBlur = r * 2; dg.fillStyle = COL.pellet;
+  dg.beginPath(); dg.arc(dotSz / 2, dotSz / 2, r, 0, 7); dg.fill();
+}
+function corridors(c) {
+  const { M } = maze;
+  c.beginPath();
+  for (let y = 0; y < M.H; y++) for (let x = 0; x < M.W; x++) {
+    c.moveTo(X(x + .5), Y(y + .5)); c.lineTo(X(x + .5) + .01, Y(y + .5));
+    if (M.pass(x, y, [1, 0])) { c.moveTo(X(x + .5), Y(y + .5)); c.lineTo(X(x + 1.5), Y(y + .5)); }
+    if (M.pass(x, y, [0, 1])) { c.moveTo(X(x + .5), Y(y + .5)); c.lineTo(X(x + .5), Y(y + 1.5)); }
+  }
+}
+function bumperArc(c, x, y, extra) {
+  const k = maze.M.corner(x, y), mid = Math.atan2(-(k[0][1] + k[1][1]), -(k[0][0] + k[1][0]));
+  const r = CORR / 2 + WALLW / 2 + (extra || 0);
+  c.beginPath(); c.arc(X(x + .5), Y(y + .5), r, mid - Math.PI / 4, mid + Math.PI / 4);
+  return [X(x + .5) + Math.cos(mid) * r, Y(y + .5) + Math.sin(mid) * r, mid];
+}
+function drawStatic() {
+  const { M } = maze, c = sg;
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  c.fillStyle = COL.bg; c.fillRect(0, 0, VW, VH);
+  c.fillStyle = COL.wallFill; c.fillRect(ox, oy, M.W * T, M.H * T);
+  c.lineCap = c.lineJoin = 'round';
+  corridors(c); c.strokeStyle = COL.wall; c.shadowColor = COL.wall; c.shadowBlur = T * .36;
+  c.lineWidth = CORR + 2 * WALLW; c.stroke(); c.shadowBlur = 0;
+  corridors(c); c.strokeStyle = COL.bg; c.lineWidth = CORR; c.stroke();
+  c.strokeStyle = COL.bump; c.shadowColor = COL.bump; c.shadowBlur = T * .24; c.lineWidth = Math.max(3, T * .1);
+  for (let y = 0; y < M.H; y++) for (let x = 0; x < M.W; x++) if (M.corner(x, y)) { bumperArc(c, x, y); c.stroke(); }
+  c.fillStyle = COL.spike; c.shadowColor = COL.spike; c.shadowBlur = T * .3;
+  for (let y = 0; y < M.H; y++) for (let x = 0; x < M.W; x++) if (maze.hz[y * M.W + x]) {
+    const cx = X(x + .5), cy = Y(y + .5); c.beginPath();
+    for (let i = 0; i < 16; i++) { const r = T * (i % 2 ? .11 : .27), a = i * Math.PI / 8; c.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+    c.closePath(); c.fill();
+  }
+  c.shadowBlur = 0; c.fillStyle = '#2a0805';
+  for (let y = 0; y < M.H; y++) for (let x = 0; x < M.W; x++) if (maze.hz[y * M.W + x]) { c.beginPath(); c.arc(X(x + .5), Y(y + .5), T * .08, 0, 7); c.fill(); }
+}
+
+// ---------- play ----------
+function tryMove(d) {
+  if (state !== 'play') return;
+  if (run) { queued = d; return; }
+  const { M } = maze;
+  hero.ang = Math.atan2(d[1], d[0]);
+  if (!M.pass(hero.cx, hero.cy, d)) { hero.squash = .5; return; }
+  run = glide(M, hero.cx, hero.cy, d); run.from = [hero.cx, hero.cy];
+  started = true; hint.style.opacity = 0;
+}
+function heroAt(s) {
+  while (run.pi < run.pts.length - 2 && run.cum[run.pi + 1] < s) run.pi++;
+  const i = run.pi, a = run.pts[i], b = run.pts[i + 1], l = run.cum[i + 1] - run.cum[i];
+  const t = l > 0 ? Math.min(1, (s - run.cum[i]) / l) : 1;
+  hero.x = a[0] + (b[0] - a[0]) * t; hero.y = a[1] + (b[1] - a[1]) * t;
+  hero.ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+}
+function spark(x, y, ang, spread, n, col, speed) {
+  for (let i = 0; i < n && parts.length < 240; i++) {
+    const a = ang + (Math.random() - .5) * spread, v = speed * (.5 + Math.random() * .7);
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: .35, max: .35, col });
+  }
+}
+function onEvent(e) {
+  const { M, exit, hz } = maze;
+  if (e.bump) {
+    eat(e.y * M.W + e.x, e);
+    flashes.set(e.x + ',' + e.y, .3);
+    const k = M.corner(e.x, e.y), mid = Math.atan2(-(k[0][1] + k[1][1]), -(k[0][0] + k[1][0]));
+    spark(e.x + .5 + Math.cos(mid) * .35, e.y + .5 + Math.sin(mid) * .35, mid + Math.PI, 1.8, 8, COL.bump, 7);
+    if (navigator.vibrate) navigator.vibrate(8);
+    return;
+  }
+  hero.cx = e.x; hero.cy = e.y;
+  const i = e.y * M.W + e.x;
+  if (hz[i]) return hurt(e);
+  eat(i, e);
+  if (e.x === exit[0] && e.y === exit[1]) win(e);
+}
+function eat(i, e) {
+  if (!dots[i]) return;
+  dots[i] = 0; dotsGot++;
+  parts.push({ x: e.x + .5, y: e.y + .5, ring: true, life: .25, max: .25, col: COL.pellet });
+}
+function hurt(e) {   // spikes: pop, then back to where this swipe started
+  hero.x = e.x + .5; hero.y = e.y + .5; hero.from = run.from;
+  run = null; queued = null; state = 'hurt'; hurtT = 0;
+  spark(hero.x, hero.y, 0, 7, 26, COL.spike, 6);
+  if (navigator.vibrate) navigator.vibrate(40);
+}
+function win(e) {
+  heroAt(e.s); hero.x = e.x + .5; hero.y = e.y + .5;
+  run = null; queued = null; state = 'win'; winT = 0;
+  spark(hero.x, hero.y, 0, 7, 40, COL.exit, 7); spark(hero.x, hero.y, 0, 7, 20, COL.hero, 5);
+  const par = maze.M.W * maze.M.H * .12;
+  bonus = Math.max(0, Math.round((par - time) * 20));
+  score = dotsGot * 10 + bonus;
+  const prev = save.best[level] || { score: -1, time: 1e9 };
+  newBest = score > prev.score;
+  save.best[level] = { score: Math.max(score, prev.score), time: Math.min(Math.round(time * 10) / 10, prev.time) };
+  save.unlocked = Math.max(save.unlocked, level + 1);
+  persist();
+}
+function endRun() {
+  const d = run.dir;
+  hero.cx = run.end[0]; hero.cy = run.end[1]; hero.x = hero.cx + .5; hero.y = hero.cy + .5;
+  hero.ang = Math.atan2(d[1], d[0]); hero.squash = 1;
+  spark(hero.x + d[0] * .32, hero.y + d[1] * .32, Math.atan2(-d[1], -d[0]), 2.2, 7, COL.hero, 5);
+  run = null;
+  if (queued) { const q = queued; queued = null; tryMove(q); }
+}
+function step(dt) {
+  clock += dt;
+  if (state === 'play') {
+    if (started) time += dt;
+    if (run) {
+      run.s = Math.min(run.len, run.s + SPEED * dt);
+      while (run && run.ei < run.ev.length && run.ev[run.ei].s <= run.s + 1e-6) onEvent(run.ev[run.ei++]);
+      if (run) { heroAt(run.s); if (run.s >= run.len) endRun(); }
+    }
+  } else if (state === 'hurt') {
+    time += dt; hurtT += dt;
+    if (hurtT > .5) { hero.cx = hero.from[0]; hero.cy = hero.from[1]; hero.x = hero.cx + .5; hero.y = hero.cy + .5; hero.pop = 1; state = 'play'; }
+  } else if (state === 'win') {
+    winT += dt;
+    if (winT > .7 && panel.classList.contains('hidden')) showClear();
+  }
+  if (state === 'play' && run) trail.push({ x: hero.x, y: hero.y, t: clock });
+  while (trail.length && clock - trail[0].t > TRAIL_T) trail.shift();
+  hero.squash = Math.max(0, hero.squash - dt * 5); hero.pop = Math.max(0, hero.pop - dt * 3);
+  for (const [k, v] of flashes) { if (v - dt <= 0) flashes.delete(k); else flashes.set(k, v - dt); }
+  for (const p of parts) { p.life -= dt; p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt; if (p.vx) { p.vx *= .9; p.vy *= .9; } }
+  parts = parts.filter(p => p.life > 0);
+}
+
+// ---------- draw ----------
+function draw() {
+  const { M, exit } = maze;
+  if (state === 'hurt' && hurtT < .2) { const k = (.2 - hurtT) * 30; g.setTransform(1, 0, 0, 1, (Math.random() - .5) * k * DPR, (Math.random() - .5) * k * DPR); }
+  else g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = COL.bg; g.fillRect(-50, -50, cv.width + 100, cv.height + 100); g.drawImage(stat, 0, 0);
+  const tf = g.getTransform(); g.setTransform(DPR, 0, 0, DPR, tf.e, tf.f);
+  for (let y = 0; y < M.H; y++) for (let x = 0; x < M.W; x++) if (dots[y * M.W + x])
+    g.drawImage(dotSpr, X(x + .5) - dotSz / 2, Y(y + .5) - dotSz / 2, dotSz, dotSz);
+  // exit ring, pulsing
+  const ex = X(exit[0] + .5), ey = Y(exit[1] + .5), pulse = 1 + Math.sin(clock * 6) * .08;
+  g.lineWidth = Math.max(2, T * .06); g.strokeStyle = COL.exit; g.shadowColor = COL.exit; g.shadowBlur = T * .3;
+  for (const r of [.13, .25]) { g.beginPath(); g.arc(ex, ey, T * r * pulse, 0, 7); g.stroke(); }
+  g.shadowBlur = 0;
+  // bumper flashes
+  g.lineCap = 'round';
+  for (const [k, v] of flashes) {
+    const [x, y] = k.split(',').map(Number);
+    g.globalAlpha = Math.min(1, v / .15); g.strokeStyle = '#fff'; g.shadowColor = COL.bump; g.shadowBlur = T * .6;
+    g.lineWidth = Math.max(4, T * .14); bumperArc(g, x, y); g.stroke();
+  }
+  g.globalAlpha = 1; g.shadowBlur = 0;
+  drawTrail();
+  // particles
+  g.globalCompositeOperation = 'lighter';
+  for (const p of parts) {
+    const k = p.life / p.max; g.globalAlpha = k; g.strokeStyle = p.col;
+    if (p.ring) { g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), T * (.1 + (1 - k) * .3), 0, 7); g.stroke(); continue; }
+    g.lineWidth = Math.max(1.5, T * .05); g.beginPath(); g.moveTo(X(p.x), Y(p.y)); g.lineTo(X(p.x - p.vx * .03), Y(p.y - p.vy * .03)); g.stroke();
+  }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  drawHero();
+}
+function drawTrail() {
+  const pts = trail.concat(run ? [{ x: hero.x, y: hero.y, t: clock }] : []);
+  if (pts.length < 2) return;
+  g.lineCap = g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(X(pts[0].x), Y(pts[0].y));
+  for (const p of pts) g.lineTo(X(p.x), Y(p.y));
+  g.strokeStyle = 'rgba(255,140,40,.16)'; g.lineWidth = T * .5; g.stroke();
+  for (let i = 1; i < pts.length; i++) {
+    const k = Math.max(0, 1 - (clock - pts[i].t) / TRAIL_T);
+    const r = 255, gg = Math.round(110 + 118 * k), b = Math.round(30 + 47 * k);
+    g.strokeStyle = `rgba(${r},${gg},${b},${.15 + .8 * k})`; g.lineWidth = T * (.06 + .38 * k * k);
+    g.beginPath(); g.moveTo(X(pts[i - 1].x), Y(pts[i - 1].y)); g.lineTo(X(pts[i].x), Y(pts[i].y)); g.stroke();
+  }
+  if (run) {   // speed lines
+    const hx = X(hero.x), hy = Y(hero.y), ca = Math.cos(hero.ang), sa = Math.sin(hero.ang);
+    g.strokeStyle = 'rgba(255,228,77,.55)'; g.lineWidth = 1.5;
+    for (const [o, l] of [[-.2, .5], [0, .75], [.2, .42]]) {
+      const px = hx - ca * T * .48 - sa * T * o, py = hy - sa * T * .48 + ca * T * o;
+      g.beginPath(); g.moveTo(px, py); g.lineTo(px - ca * T * l, py - sa * T * l); g.stroke();
+    }
+  }
+}
+function drawHero() {
+  const R = T * .26;
+  let rx = R, ry = R, sc = 1 + Math.sin(hero.pop * Math.PI) * .35;
+  if (run) { rx = R * 1.22; ry = R * .84; }
+  else if (hero.squash > 0) { rx = R * (1 - .3 * hero.squash); ry = R * (1 + .18 * hero.squash); }
+  if (state === 'win') sc = Math.max(0, 1 - winT / .45);
+  if (state === 'hurt') sc = Math.max(0, 1 - hurtT / .35) * 1.15;
+  if (state === 'play' && !run && !hero.squash) sc *= 1 + Math.sin(clock * 3) * .03;
+  if (sc <= 0) return;
+  g.save(); g.translate(X(hero.x), Y(hero.y)); g.rotate(hero.ang); g.scale(sc, sc);
+  g.shadowColor = COL.hero; g.shadowBlur = T * .45;
+  g.fillStyle = state === 'hurt' ? COL.spike : COL.hero; g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, 7); g.fill(); g.shadowBlur = 0;
+  g.strokeStyle = COL.heroEdge; g.lineWidth = Math.max(1.5, T * .05); g.stroke();
+  const ex = rx * .4, ey = ry * .4;
+  g.fillStyle = '#fff';
+  for (const s of [-1, 1]) { g.beginPath(); g.ellipse(ex, s * ey, R * .24, R * .27, 0, 0, 7); g.fill(); }
+  g.fillStyle = '#141414';
+  for (const s of [-1, 1]) { g.beginPath(); g.arc(ex + R * .1, s * ey, R * .13, 0, 7); g.fill(); }
+  g.restore();
+}
+
+// ---------- HUD + panels ----------
+const fmt = t => { t = Math.floor(t * 10) / 10; const m = Math.floor(t / 60); return m + ':' + (t - m * 60).toFixed(1).padStart(4, '0'); };
+const hudCache = {};
+function setHud(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $(id).textContent = v; } }
+function updateHud() {
+  setHud('hMaze', 'MAZE ' + level);
+  setHud('hTime', fmt(time));
+  setHud('hDots', 'DOTS ' + dotsGot + '/' + dotsTotal);
+  setHud('hBest', 'BEST ' + (save.best[level] ? save.best[level].score : '—'));
+}
+function showTitle() {
+  state = 'title'; $('restartBtn').classList.add('hidden');
+  loadLevel(level);
+  const b = save.best[level];
+  panel.innerHTML = `<h1>MAZE DASH</h1>
+    <p>Swipe to dash. Pink bumpers bounce you round corners, red spikes knock you back. Reach the green exit &mdash; dots are bonus points.</p>
+    <div class="pick"><button id="prev">◀</button><span>MAZE ${level}</span><button id="next">▶</button></div>
+    <div class="sub">${b ? 'BEST ' + b.score + ' · ' + fmt(b.time) : 'NOT CLEARED YET'}</div>
+    <div class="act"><button class="go" id="go">PLAY</button></div>`;
+  panel.classList.remove('hidden');
+  $('prev').disabled = level <= 1; $('next').disabled = level >= save.unlocked;
+  $('prev').onclick = () => { level--; showTitle(); };
+  $('next').onclick = () => { level++; showTitle(); };
+  $('go').onclick = play;
+}
+function play() {
+  panel.classList.add('hidden'); $('restartBtn').classList.remove('hidden');
+  state = 'play'; hint.style.opacity = '';
+}
+function showClear() {
+  const b = save.best[level];
+  panel.innerHTML = `<h2>MAZE ${level} CLEAR</h2>
+    <p>DOTS ${dotsGot}/${dotsTotal} &times; 10 = ${dotsGot * 10}<br>TIME ${fmt(time)} &middot; BONUS ${bonus}</p>
+    <div class="stat">${score}</div>
+    <div class="sub ${newBest ? 'nb' : ''}">${newBest ? 'NEW BEST!' : 'BEST ' + b.score}</div>
+    <div class="act"><button id="retry">↻ RETRY</button><button class="go" id="go">NEXT ▶</button></div>
+    <button class="link" id="pickBtn">Pick a maze</button>`;
+  panel.classList.remove('hidden');
+  $('retry').onclick = () => { loadLevel(level); play(); };
+  $('go').onclick = () => { loadLevel(level + 1); play(); };
+  $('pickBtn').onclick = () => { level++; showTitle(); };
+}
+$('restartBtn').onclick = () => { loadLevel(level); play(); };
+
+// ---------- input ----------
+let sw = null;
+cv.addEventListener('pointerdown', e => { sw = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+cv.addEventListener('pointermove', e => {
+  if (!sw || e.pointerId !== sw.id) return;
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if (Math.hypot(dx, dy) < 22) return;
+  tryMove(Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)]);
+  sw.x = e.clientX; sw.y = e.clientY;   // keep the finger down to chain swipes
+});
+const endSw = e => { if (sw && e.pointerId === sw.id) sw = null; };
+cv.addEventListener('pointerup', endSw); cv.addEventListener('pointercancel', endSw);
+const KEYS = { ArrowRight: [1, 0], KeyD: [1, 0], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowDown: [0, 1], KeyS: [0, 1], ArrowUp: [0, -1], KeyW: [0, -1] };
+window.addEventListener('keydown', e => {
+  if (KEYS[e.code]) { e.preventDefault(); if (!e.repeat) tryMove(KEYS[e.code]); }
+  else if ((e.code === 'Enter' || e.code === 'Space') && !panel.classList.contains('hidden') && $('go')) { e.preventDefault(); $('go').click(); }
+});
+window.addEventListener('resize', () => maze && layout());
+
+// ---------- autopilot (used by #auto and #sim): BFS over rest cells to the nearest glide that eats a dot ----------
+function autoMove() {
+  const { M, exit, hz } = maze;
+  const look = r => { let eats = false;
+    for (const e of r.ev) { const i = e.y * M.W + e.x;   // corners never hold spikes or the exit
+      if (hz[i]) return { bad: true }; if (e.x === exit[0] && e.y === exit[1]) return { exit: true, eats }; if (dots[i]) eats = true; }
+    return { eats }; };
+  for (const goal of ['dot', 'exit']) {
+    const seen = new Set([hero.cx + ',' + hero.cy]), q = [[hero.cx, hero.cy, null]];
+    for (let qi = 0; qi < q.length; qi++) {
+      const [x, y, first] = q[qi];
+      for (const d of DIRS) {
+        if (!M.pass(x, y, d)) continue;
+        const r = glide(M, x, y, d), f = first || d, o = look(r);
+        if (o.bad) continue;
+        if (goal === 'dot' ? o.eats && !o.exit : o.exit) return f;
+        if (o.exit) continue;
+        const k = r.end.join(',');
+        if (!seen.has(k)) { seen.add(k); q.push([r.end[0], r.end[1], f]); }
+      }
+    }
+  }
+  return null;
+}
+
+// ---------- main loop ----------
+let last = 0, autoT = 0;
+const AUTO = location.hash === '#auto';
+function frame(t) {
+  const dt = Math.min(.05, (t - last) / 1000 || 0); last = t;
+  if (AUTO) {
+    if (state === 'title') play();
+    if (state === 'play' && !run && (autoT += dt) > .12) { autoT = 0; const d = autoMove(); if (d) tryMove(d); }
+  }
+  step(dt); updateHud(); draw();
+  requestAnimationFrame(frame);
+}
+if (location.hash === '#sim') {   // headless check: generate + auto-solve mazes 1..40, report in the title
+  const t0 = performance.now(), fails = []; let swipes = 0, spikes = 0, dotsMissed = 0;
+  for (let n = 1; n <= 40; n++) {
+    loadLevel(n); state = 'play'; spikes += maze.hz.reduce((a, v) => a + v, 0);
+    for (let k = 0; k < 600 && state === 'play'; k++) {
+      const d = autoMove(); if (!d) break;
+      tryMove(d); swipes++;
+      for (let j = 0; j < 2000 && run; j++) step(1 / 60);
+    }
+    if (state !== 'win') fails.push(n);
+    dotsMissed += dotsTotal - dotsGot;
+  }
+  document.title = `SIM fails=[${fails}] swipes=${swipes} spikes=${spikes} missed=${dotsMissed} ms=${Math.round(performance.now() - t0)}`;
+  save.unlocked = 1; save.best = {}; localStorage.removeItem(STORE);
+} else {
+  showTitle();
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
