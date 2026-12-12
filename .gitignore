@@ -7,3 +7,4 @@ _local/
 *.tar.gz
 *.glb
 .icon-build/
+_swatches/
