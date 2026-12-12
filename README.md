@@ -12,9 +12,12 @@ Then Share → Add to Home Screen. It appears as "Arcade" and launches without t
 
 ## Games
 
-Pong · UFO Dash · Chopper · Snake · Pac-Man · Racer · Solitaire · Wolf · Tilt · Hangman · Boggle · Word Search · Battleships · Toy Topple · Chess · Riddles · Draw & Guess · Colour by Numbers · Noughts & Crosses
+Pong · UFO Dash · Chopper · Snake · Pac-Man · Rally · Solitaire · Wolf · Tilt · Hangman · Boggle · Word Search · Battleships · Toy Topple · Chess · Riddles · Draw & Guess · Colour by Numbers · Noughts & Crosses
 
 Each lives in its own folder as `index.html` with a ⊞ button back to the launcher.
+Rally (in `racer/`) is the one 3D game: it loads a vendored three.js r159 (`racer/three.min.js`,
+MIT, licence alongside) and Barlow Condensed (`racer/fonts/`, OFL) so it still works offline.
+Open `racer/index.html#sim` to drive six autopilot laps headlessly; the stats land in the page title.
 `phagocyte.html` is also here but isn't on the launcher grid — reach it directly at
 `/arcade/phagocyte.html`.
 
