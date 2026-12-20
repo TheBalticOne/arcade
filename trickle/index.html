@@ -11,15 +11,18 @@
     font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
   canvas { position: fixed; left: 0; top: 0; touch-action: none; }
+  button { touch-action: manipulation; }
   .ol { text-shadow: 0 2px 0 #1d4a6e, 0 0 6px #1d4a6e88; }
   #top { position: fixed; left: 0; right: 0; top: 0; padding: calc(8px + env(safe-area-inset-top)) 8px 0;
     display: flex; align-items: center; gap: 8px; z-index: 10; }
   #title { flex: 1; text-align: center; font-weight: 900; font-size: 18px; }
   .btn { padding: 7px 12px; background: #ffffffd8; color: #1d4a6e; border: 2px solid #fff;
     border-radius: 10px; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; box-shadow: 0 2px 0 #1d4a6e55; }
-  #meters { position: fixed; left: 50%; transform: translateX(-50%); top: calc(48px + env(safe-area-inset-top));
-    width: min(320px, 80vw); z-index: 10; pointer-events: none; display: grid; gap: 4px; }
-  .m { display: grid; grid-template-columns: 22px 1fr; align-items: center; gap: 6px; font-size: 15px; }
+  #meters { position: fixed; left: 50%; transform: translateX(-50%); top: calc(46px + env(safe-area-inset-top));
+    width: min(330px, 84vw); z-index: 10; pointer-events: none; display: grid; gap: 3px; }
+  .m { display: grid; grid-template-columns: 30px 1fr; align-items: center; gap: 6px; }
+  .go2 { pointer-events: auto; cursor: pointer; font-size: 17px; height: 28px; width: 30px; border-radius: 8px;
+    border: 2px solid #fff; background: #ffffffc0; display: grid; place-items: center; }
   .bar { position: relative; height: 12px; border-radius: 6px; background: #1d4a6e66; border: 2px solid #fff; overflow: hidden; }
   .fill { height: 100%; width: 0; }
   #damFill { background: linear-gradient(90deg, #2f8bff, #8fd3ff); width: 100%; }
@@ -65,7 +68,7 @@
   <button class="btn" id="restartBtn">↻</button>
 </div>
 <div id="meters">
-  <div class="m"><span>💧</span><div class="bar"><div class="fill" id="damFill"></div><div class="tick" id="t3"></div><div class="tick" id="t2"></div></div></div>
+  <div class="m"><span class="go2" id="goDam" title="Go to the dam">💧</span><div class="bar"><div class="fill" id="damFill"></div><div class="tick" id="t3"></div><div class="tick" id="t2"></div></div></div>
   <div id="vilMeters"></div>
 </div>
 <div id="hint" class="ol"></div>
@@ -77,16 +80,19 @@
 </div>
 <div id="panel" class="hidden"></div>
 <script src="../racer/three.min.js"></script>
+<script src="assets.js"></script>
 <script>
 'use strict';
-// Trickle: a floating diorama of land. A dam holds back a reservoir; open the sluice and the water
-// runs downhill (virtual-pipes shallow-water sim on a heightfield). Dig and raise the land so it
-// reaches the village intake pond. One finger sculpts; two fingers turn and zoom.
+// Trickle: a big island of land to explore. A dam holds back a reservoir; open the sluice and the water
+// runs downhill (virtual-pipes shallow-water sim on a heightfield). Dig and raise the land so it reaches
+// the village intake pond. One finger sculpts (the brush sits above the fingertip); two fingers move,
+// turn and zoom. Levels are designed on a coarse 56-cell grid and upsampled to the 96-cell world.
+// Props (houses, dam, wheel, trees, rocks) come from assets.js, built in Blender by tools/trickle_assets.py.
 
-const N = 56, HALF = N / 2;
-const ROCK = 1, PROT = 2, INTAKE = 4, RES = 8, GATE = 16, BED = 32;
-const G = 9.81, DT = 0.04, DAMP = 0.996, DRINK = 2.5, STEPS_PER_SEC = 70, GATE_Q = 1.7;   // GATE_Q: sluice throttle per gate cell
-const BRUSH = 2.8, SCULPT = 3.2, SILL = 8, DAM_TOP = 15.5, LAKE = 12.5;
+const DN = 56, N = 96, K = N / DN, HALF = N / 2;
+const ROCK = 1, PROT = 2, INTAKE = 4, RES = 8, GATE = 16, BED = 32, DAM = 64;
+const G = 9.81, DT = 0.04, DAMP = 0.996, DRINK = 2.5, STEPS_PER_SEC = 90, GATE_Q = 1.7;   // GATE_Q: sluice throttle per gate cell
+const BRUSH = 4.5, SCULPT = 9, SILL = 8, DAM_TOP = 15.5, LAKE = 12.5, NEED_K = 2.5, FINGER_LIFT = 80;
 const STAR3 = 0.7, STAR2 = 0.45, STORE = 'trickle3d-v1';
 
 const save = { unlocked: 1, stars: {} };
@@ -101,81 +107,72 @@ function rng(seed) {
 const sstep = k => k * k * (3 - 2 * k);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
-// ---------- world ----------
-const h = new Float32Array(N * N), h0 = new Float32Array(N * N), w = new Float32Array(N * N);
-const fl = new Float32Array(N * N), fr = new Float32Array(N * N), fu = new Float32Array(N * N), fd = new Float32Array(N * N);
-const spd = new Float32Array(N * N), noise = new Float32Array(N * N);
-const flag = new Uint8Array(N * N), intakeOf = new Int8Array(N * N);
-const id = (x, j) => j * N + x;
-
-let L, lvl = 0, dam, villages, bag, gateT, gateOpen, state, res0, lastRes, lastProgress, simTime, tool = 'dig', dirty = true;
-
-// Level toolkit: everything is painted onto the heightfield with a few soft shapes.
+// ---------- level design grid (DN x DN) ----------
+const gh = new Float32Array(DN * DN), gflag = new Uint8Array(DN * DN), gint = new Int8Array(DN * DN);
+const gid = (x, j) => j * DN + x;
 function segDist(px, pz, a, b) {
   const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1;
   const t = clamp(((px - a[0]) * dx + (pz - a[1]) * dz) / l2, 0, 1);
   return Math.hypot(px - a[0] - t * dx, pz - a[1] - t * dz);
 }
 const kit = {
-  each(f) { for (let j = 0; j < N; j++) for (let x = 0; x < N; x++) f(x, j, id(x, j)); },
-  bump(cx, cz, r, amt) { this.each((x, j, i) => { const d = Math.hypot(x - cx, j - cz); if (d < r) h[i] += amt * sstep(1 - d / r); }); },
+  each(f) { for (let j = 0; j < DN; j++) for (let x = 0; x < DN; x++) f(x, j, gid(x, j)); },
+  bump(cx, cz, r, amt) { this.each((x, j, i) => { const d = Math.hypot(x - cx, j - cz); if (d < r) gh[i] += amt * sstep(1 - d / r); }); },
   // carve (amt < 0) or raise along a polyline; rock=true makes the raised crest undiggable
   path(pts, width, amt, rock) {
     this.each((x, j, i) => {
       let d = 1e9; for (let k = 1; k < pts.length; k++) d = Math.min(d, segDist(x, j, pts[k - 1], pts[k]));
-      if (d < width) { const k = sstep(1 - d / width); h[i] += amt * k; if (rock && k > .3) flag[i] |= ROCK; if (amt < 0 && k > .45) flag[i] |= BED; }
+      if (d < width) { const k = sstep(1 - d / width); gh[i] += amt * k; if (rock && k > .3) gflag[i] |= ROCK; if (amt < 0 && k > .45) gflag[i] |= BED; }
     });
   },
   rocks(seed, n, x0, z0, x1, z1) {
     const r = rng(seed);
     for (let k = 0; k < n; k++) { const cx = x0 + r() * (x1 - x0), cz = z0 + r() * (z1 - z0), rad = 1.6 + r() * 1.6;
-      this.each((x, j, i) => { const d = Math.hypot(x - cx, j - cz); if (d < rad) { h[i] += 1.6 * sstep(1 - d / rad); if (d < rad * .8) flag[i] |= ROCK; } }); }
+      this.each((x, j, i) => { const d = Math.hypot(x - cx, j - cz); if (d < rad) { gh[i] += 1.6 * sstep(1 - d / rad); if (d < rad * .8) gflag[i] |= ROCK; } }); }
   },
 };
-
-function baseLand(seed) {
-  const r = rng(seed), g = [];   // coarse value noise for gentle undulation
-  for (let k = 0; k < 64; k++) g.push(r());
-  const vn = (x, j) => { const fx = x / 8, fz = j / 8, ix = Math.floor(fx), iz = Math.floor(fz), tx = sstep(fx - ix), tz = sstep(fz - iz);
+function valueNoise(seed, scale) {   // smooth 2D value noise on an 8x8 lattice
+  const r = rng(seed), g = []; for (let k = 0; k < 64; k++) g.push(r());
+  return (x, j) => { const fx = x / scale, fz = j / scale, ix = Math.floor(fx), iz = Math.floor(fz), tx = sstep(fx - ix), tz = sstep(fz - iz);
     const v = (a, b) => g[((a & 7) + (b & 7) * 8)];
     return (v(ix, iz) * (1 - tx) + v(ix + 1, iz) * tx) * (1 - tz) + (v(ix, iz + 1) * (1 - tx) + v(ix + 1, iz + 1) * tx) * tz; };
+}
+function baseLand(seed) {
+  const vn = valueNoise(seed, 8);
   kit.each((x, j, i) => {
     const slope = 7.4 - (j - 15) * .165, mtn = 15.2 + 1.4 * Math.sin(x * .45 + seed) + .8 * Math.sin(x * 1.3);
     const t = sstep(clamp((j - 11) / 5, 0, 1));
-    h[i] = mtn * (1 - t) + slope * t + (vn(x, j) - .5) * .9;
-    if (j <= 13) flag[i] |= ROCK;
+    gh[i] = mtn * (1 - t) + slope * t + (vn(x, j) - .5) * .9;
+    if (j <= 13) gflag[i] |= ROCK;
   });
 }
-
 // The dam: an oval reservoir in the mountains at the back, a notch through its front wall,
 // and a concrete wall across the notch with a three-cell sluice gate in the middle.
 function buildDam(dx) {
   kit.each((x, j, i) => {
     const e = ((x - dx) / 8) ** 2 + ((j - 6.5) / 4.6) ** 2, inNotch = Math.abs(x - dx) <= 2 && j >= 9 && j <= 16;
-    if (e < 1 || (inNotch && j <= 13)) { h[i] = SILL; flag[i] = RES; }
-    else if (inNotch) { h[i] = Math.min(h[i], SILL - (j - 13) * .3); flag[i] &= ~ROCK; }
-    if (j === 13 && Math.abs(x - dx) <= 3) { h[i] = DAM_TOP; flag[i] = PROT | (Math.abs(x - dx) <= 1 ? GATE : 0); }
+    if (e < 1 || (inNotch && j <= 13)) { gh[i] = SILL; gflag[i] = RES; }
+    else if (inNotch) { gh[i] = Math.min(gh[i], SILL - (j - 13) * .3); gflag[i] &= ~ROCK; }
+    else if (e < 2.2) { gh[i] = Math.max(gh[i], LAKE + 1.6); gflag[i] |= ROCK; }   // a sound rim round the lake
+    if (j === 13 && Math.abs(x - dx) <= 3) { gh[i] = DAM_TOP; gflag[i] = PROT | DAM | (Math.abs(x - dx) <= 1 ? GATE : 0); }
   });
-  kit.each((x, j, i) => { if (flag[i] & RES) w[i] = LAKE - h[i]; });
   return { x: dx, j: 13 };
 }
-
 // A village: flattened ground, a cluster of houses (protected) and an intake pond on the uphill side.
 const HOUSE_SPOTS = [[-3, 0], [0, 2], [3, 0], [-1.5, 4], [1.8, 4.2]];
-const ROOFS = [0xffc93c, 0xff6b3d, 0x3db8ff, 0xff4f81, 0x7ad14a];
-const WALLS = [0xfff4dd, 0xf6d7b8, 0xdff1ff, 0xffe3ec, 0xfff4dd];
+const HOUSE_KIND = ['house_a', 'house_b', 'house_c', 'house_a', 'house_b'];
+const ROOFS = ['#ffc93c', '#ff6b3d', '#3db8ff', '#ff4f81', '#7ad14a'];
+const WALLS = ['#fff4dd', '#f6d7b8', '#dff1ff', '#ffe3ec', '#fff4dd'];
 function buildVillage(vx, vj, px, pj, need, idn) {
-  const hv = Math.round(h[id(vx, vj)] * 10) / 10;
-  kit.each((x, j, i) => { const d = Math.hypot(x - vx, j - vj - 1); if (d < 7.5) { const k = sstep(clamp((7.5 - d) / 2.5, 0, 1)); h[i] = h[i] * (1 - k) + hv * k; flag[i] &= ~ROCK; } });
+  const hv = Math.round(gh[gid(vx, vj)] * 10) / 10;
+  kit.each((x, j, i) => { const d = Math.hypot(x - vx, j - vj - 1); if (d < 7.5) { const k = sstep(clamp((7.5 - d) / 2.5, 0, 1)); gh[i] = gh[i] * (1 - k) + hv * k; gflag[i] &= ~ROCK; } });
   const houses = HOUSE_SPOTS.map(([ox, oz], k) => {
     const x = Math.round(vx + ox), j = Math.round(vj + oz);
-    for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) if (x + a < N && j + b < N) { h[id(x + a, j + b)] = hv; flag[id(x + a, j + b)] |= PROT; }
+    for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) if (x + a < DN && j + b < DN) { gh[gid(x + a, j + b)] = hv; gflag[gid(x + a, j + b)] |= PROT; }
     return { x: x + .5, j: j + .5, k };
   });
-  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-    const i = id(px + a, pj + b); h[i] = hv - 1; flag[i] = INTAKE; intakeOf[i] = idn;
-  }
-  return { x: vx, j: vj, px, pj, hv, need, got: 0, houses };
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const i = gid(px + a, pj + b); gh[i] = hv - 1; gflag[i] = INTAKE; gint[i] = idn; }
+  return { x: vx, j: vj, px, pj, hv, need, houses };
 }
 
 const LEVELS = [
@@ -203,15 +200,52 @@ const LEVELS = [
       return [d, [buildVillage(10, 47, 13, 41, 110, 0), buildVillage(45, 47, 42, 41, 110, 1)]]; } },
 ];
 
+// ---------- the world (N x N) ----------
+const h = new Float32Array(N * N), h0 = new Float32Array(N * N), w = new Float32Array(N * N);
+const fl = new Float32Array(N * N), fr = new Float32Array(N * N), fu = new Float32Array(N * N), fd = new Float32Array(N * N);
+const spd = new Float32Array(N * N), noise = new Float32Array(N * N), plaza = new Uint8Array(N * N);
+const flag = new Uint8Array(N * N), intakeOf = new Int8Array(N * N);
+const id = (x, j) => j * N + x;
+const toW = u => (u + .5) * K - .5;      // design-grid coordinate -> world-grid coordinate
+
+let L, lvl = 0, dam, villages, bag, gateT, gateOpen, state, res0, lastRes, lastProgress, simTime, tool = 'dig', dirty = true;
+
+// Upsample the design grid: heights bilinear (rock walls keep their peaks), flags nearest, plus fine relief.
+function upsample(seed) {
+  const fine = valueNoise(seed * 31 + 7, 3.2), r = rng(seed * 5 + 1);
+  for (let j = 0; j < N; j++) for (let x = 0; x < N; x++) {
+    const u = clamp((x + .5) / K - .5, 0, DN - 1.001), v = clamp((j + .5) / K - .5, 0, DN - 1.001);
+    const iu = Math.floor(u), iv = Math.floor(v), tu = u - iu, tv = v - iv;
+    const hb = (gh[gid(iu, iv)] * (1 - tu) + gh[gid(iu + 1, iv)] * tu) * (1 - tv) + (gh[gid(iu, iv + 1)] * (1 - tu) + gh[gid(iu + 1, iv + 1)] * tu) * tv;
+    const gi = gid(Math.round(u), Math.round(v)), f = gflag[gi], i = id(x, j);
+    flag[i] = f; intakeOf[i] = gint[gi];
+    if (f & RES) h[i] = SILL;
+    else if (f & DAM) h[i] = DAM_TOP;
+    else if (f & (PROT | INTAKE)) h[i] = gh[gi];
+    else if (f & ROCK) h[i] = Math.max(hb, gh[gi]) + (fine(x, j) - .5) * .6;
+    else h[i] = hb + (fine(x, j) - .5) * .32 + (r() - .5) * .06;
+    w[i] = f & RES ? LAKE - SILL : 0;
+  }
+}
+
 function loadLevel(n) {
   lvl = n; L = LEVELS[n];
-  h.fill(0); w.fill(0); fl.fill(0); fr.fill(0); fu.fill(0); fd.fill(0); spd.fill(0); flag.fill(0); intakeOf.fill(-1);
-  [dam, villages] = L.gen();
+  gh.fill(0); gflag.fill(0); gint.fill(-1);
+  const [dDam, dVil] = L.gen();
+  fl.fill(0); fr.fill(0); fu.fill(0); fd.fill(0); spd.fill(0);
+  upsample(n + 1);
   h0.set(h);
-  const r = rng(n * 97 + 5); for (let i = 0; i < N * N; i++) noise[i] = r();
-  res0 = lastRes = resWater(); bag = L.bag; gateT = 0; gateOpen = false; state = 'play'; lastProgress = 0; simTime = 0; dirty = true;
+  const gates = []; let gateRow = 0;
+  for (let i = 0; i < N * N; i++) if (flag[i] & GATE) { gates.push(i); gateRow = Math.max(gateRow, (i / N) | 0); }
+  dam = { x: toW(dDam.x), j: toW(dDam.j), gates, out: id(Math.round(toW(dDam.x)), gateRow + 1) };
+  villages = dVil.map(v => ({ x: toW(v.x), j: toW(v.j), px: toW(v.px), pj: toW(v.pj), hv: v.hv, need: v.need * NEED_K, got: 0,
+    houses: v.houses.map(hs => ({ x: toW(hs.x), j: toW(hs.j), k: hs.k })) }));
+  const r = rng(n * 97 + 5);
+  for (let i = 0; i < N * N; i++) { noise[i] = r(); const x = i % N, j = (i / N) | 0;
+    plaza[i] = villages.some(v => Math.hypot(x - v.x, j - v.j - K) < 5.5 * K) ? 1 : 0; }
+  res0 = lastRes = resWater(); bag = L.bag * K * K; gateT = 0; gateOpen = false; state = 'play'; lastProgress = 0; simTime = 0; dirty = true;
   setTool('dig');
-  if (!SIM) { buildProps(); buildVillageMeters(); }
+  if (!SIM) { buildProps(); buildVillageMeters(); startIntro(); }
   ui();
 }
 function resWater() { let s = 0; for (let i = 0; i < N * N; i++) if (flag[i] & RES) s += w[i]; return s; }
@@ -221,7 +255,7 @@ const totalNeed = () => villages.reduce((a, v) => a + v.need, 0);
 function simStep() {
   simTime += DT;
   if (gateOpen && gateT < 1) { gateT = Math.min(1, gateT + DT / 1.2); dirty = true;
-    for (let x = dam.x - 1; x <= dam.x + 1; x++) h[id(x, dam.j)] = DAM_TOP + (SILL - DAM_TOP) * sstep(gateT); }
+    for (const i of dam.gates) h[i] = DAM_TOP + (SILL - DAM_TOP) * sstep(gateT); }
   for (let j = 0; j < N; j++) for (let x = 0; x < N; x++) {
     const i = j * N + x, H = h[i] + w[i];
     let a = x > 0 ? Math.max(0, fl[i] * DAMP + DT * G * (H - h[i - 1] - w[i - 1])) : 0;
@@ -258,7 +292,7 @@ function sculpt(cx, cz, dt) {
     if (x < 1 || j < 1 || x > N - 2 || j > N - 2) continue;
     const i = id(x, j); if (flag[i] & (ROCK | PROT | INTAKE)) continue;
     const d = Math.hypot(x - cx, j - cz); if (d > BRUSH) continue;
-    const k = (1 - d / BRUSH) ** 2 * amt;
+    const k = (1 - (d / BRUSH) ** 2) ** 2 * amt;   // broad, flat-bottomed brush: cuts a usable channel in one pass
     if (tool === 'dig') { const t = Math.min(k, h[i] - .3); if (t > 0) { h[i] -= t; bag += t; } }
     else { const t = Math.min(k, bag, 18 - h[i]); if (t > 0) { h[i] += t; bag -= t; } }
   }
@@ -269,16 +303,18 @@ function sculpt(cx, cz, dt) {
 // Find a cheap route from below the dam to each pond, then cut a channel with a steady fall along it,
 // walled where it crosses low ground.
 function autoSolve() {
-  const src = id(dam.x, dam.j + 1), near = new Float32Array(N * N).fill(9), bedAt = new Float32Array(N * N);
+  const src = dam.out, near = new Float32Array(N * N).fill(99), bedAt = new Float32Array(N * N);
+  const CH = 1.2 * K, WALL = 2.6 * K, R = Math.ceil(WALL);
   for (const v of villages) {
-    const dist = new Float64Array(N * N).fill(Infinity), prev = new Int32Array(N * N).fill(-1), q = [src];
+    const vi = villages.indexOf(v), dist = new Float64Array(N * N).fill(Infinity), prev = new Int32Array(N * N).fill(-1), q = [src];
     dist[src] = 0; let goal = -1;
     while (q.length) {
       let bi = 0; for (let k = 1; k < q.length; k++) if (dist[q[k]] < dist[q[bi]]) bi = k;
-      const i = q.splice(bi, 1)[0], x = i % N, j = (i / N) | 0;
-      if (flag[i] & INTAKE && intakeOf[i] === villages.indexOf(v)) { goal = i; break; }
+      const i = q[bi]; q[bi] = q[q.length - 1]; q.pop();
+      const x = i % N, j = (i / N) | 0;
+      if (flag[i] & INTAKE && intakeOf[i] === vi) { goal = i; break; }
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = x + dx, nj = j + dz; if (nx < 2 || nj < 2 || nx > N - 3 || nj > N - 3) continue;
+        const nx = x + dx, nj = j + dz; if (nx < 3 || nj < 3 || nx > N - 4 || nj > N - 4) continue;
         const k = id(nx, nj); if (flag[k] & (ROCK | PROT | RES)) continue;
         const nd = dist[i] + 1 + 1.5 * Math.abs(h[k] - h[i]);
         if (nd < dist[k]) { if (dist[k] === Infinity) q.push(k); dist[k] = nd; prev[k] = i; }
@@ -288,13 +324,13 @@ function autoSolve() {
     const path = []; for (let i = goal; i >= 0; i = prev[i]) path.push(i); path.reverse();
     const b0 = h[src] - .3, b1 = v.hv - 1 + .3;
     path.forEach((i, k) => { const x = i % N, j = (i / N) | 0, bed = b0 + (b1 - b0) * k / (path.length - 1);
-      for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const nx = x + a, nj = j + b;
+      for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const nx = x + a, nj = j + b;
         if (nx < 1 || nj < 1 || nx > N - 2 || nj > N - 2) continue; const d = Math.hypot(a, b), c = id(nx, nj);
         if (d < near[c]) { near[c] = d; bedAt[c] = bed; } } });
   }
   for (let i = 0; i < N * N; i++) {
-    if (flag[i] & (ROCK | PROT | INTAKE | RES) || near[i] > 2.6) continue;
-    const t = near[i] <= 1.2 ? bedAt[i] : Math.max(h[i], bedAt[i] + 1.1);
+    if (flag[i] & (ROCK | PROT | INTAKE | RES) || near[i] > WALL) continue;
+    const t = near[i] <= CH ? bedAt[i] : Math.max(h[i], bedAt[i] + 1.1);
     bag += h[i] - t; h[i] = t;
   }
   dirty = true; return true;
@@ -308,12 +344,12 @@ function openDam() { if (gateOpen || state === 'won') return; gateOpen = true; l
 // stars: how much of the released water actually reached a village
 function starsFor() { const k = totalNeed() / Math.max(1, res0 - resWater()); return k >= STAR3 ? 3 : k >= STAR2 ? 2 : 1; }
 function buildVillageMeters() {
-  $('vilMeters').innerHTML = villages.map((v, k) => `<div class="m"><span>🏠</span><div class="bar"><div class="fill vil" id="vf${k}"></div></div></div>`).join('');
+  $('vilMeters').innerHTML = villages.map((v, k) => `<div class="m"><span class="go2" onclick="flyTo(villages[${k}].x, villages[${k}].j)" title="Go to the village">🏠</span><div class="bar"><div class="fill vil" id="vf${k}"></div></div></div>`).join('');
 }
 function ui() {
   if (SIM) return;
   $('title').textContent = `${lvl + 1} · ${L.name}`;
-  $('bag').textContent = Math.floor(bag);
+  $('bag').textContent = Math.max(0, Math.floor(bag));
   $('tapBtn').disabled = gateOpen; $('tapBtn').textContent = gateOpen ? '🌊 Flowing' : '🚪 Open dam';
   // ticks: how low the reservoir can fall and still earn 3 / 2 stars
   $('t3').style.left = (100 * Math.max(0, 1 - totalNeed() / STAR3 / res0)) + '%';
@@ -324,15 +360,17 @@ function liveMeters() {
   villages.forEach((v, k) => { const e = $('vf' + k); if (e) e.style.width = (100 * Math.min(1, v.got / v.need)) + '%'; });
 }
 let hintTimer;
-function showHint(s) { const e = $('hint'); e.textContent = s; e.style.opacity = 1; clearTimeout(hintTimer); hintTimer = setTimeout(hideHint, 7000); }
+function showHint(s) { const e = $('hint'); e.textContent = s; e.style.opacity = 1; clearTimeout(hintTimer); hintTimer = setTimeout(hideHint, 8000); }
 function hideHint() { $('hint').style.opacity = 0; }
 const starHtml = n => '<div class="stars">' + [0, 1, 2].map(i => i < n ? '★' : '<span class="off">★</span>').join('') + '</div>';
+let loadSeq = 0;
 function onWin() {
   if (QUIET) return;
   const n = starsFor(), pct = Math.round(100 * resWater() / res0);
   save.stars[lvl] = Math.max(save.stars[lvl] || 0, n);
   save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, lvl + 2)); persist();
-  const at = lvl, seq = ++loadSeq;
+  const at = lvl, seq = loadSeq;
+  flyTo(villages[0].x, villages[0].j);
   setTimeout(() => {
     if (lvl !== at || seq !== loadSeq || state !== 'won') return;
     const last = lvl === LEVELS.length - 1;
@@ -340,9 +378,8 @@ function onWin() {
       <p>${pct}% of the reservoir left.${n < 3 ? ' Waste less water for more stars.' : ''}</p>
       <div class="act"><button onclick="play(${lvl})">↻ Again</button>
       ${last ? '<button class="go" onclick="showLevels()">Levels</button>' : `<button class="go" onclick="play(${lvl + 1})">Next ▶</button>`}</div>`);
-  }, 1800);
+  }, 2200);
 }
-let loadSeq = 0;
 function onDry() {
   if (QUIET) return;
   showPanel(`<h2 style="color:#e07a2f">The water’s stopped</h2><p>The village didn’t get enough. Keep shaping, or start again.</p>
@@ -353,7 +390,7 @@ function hidePanel() { panel.classList.add('hidden'); }
 function showLevels() {
   const total = Object.values(save.stars).reduce((a, b) => a + b, 0);
   showPanel(`<h1>Trickle</h1><p>Shape the land to carry water from the dam to the village.<br>
-    One finger digs or raises · two fingers turn and zoom.</p>
+    One finger digs or raises · two fingers move, turn and zoom.</p>
     <div class="grid">${LEVELS.map((l, i) => `<button ${i >= save.unlocked ? 'disabled' : ''} onclick="play(${i})">${i + 1}
       <small>${'★'.repeat(save.stars[i] || 0)}${'☆'.repeat(3 - (save.stars[i] || 0))}</small></button>`).join('')}</div>
     <p style="opacity:.7;font-size:13px">★ ${total} / ${LEVELS.length * 3}</p>
@@ -364,13 +401,31 @@ function play(n) { hidePanel(); loadSeq++; loadLevel(n); showHint(L.hint); }
 
 const SIM = location.hash === '#sim', QUIET = SIM || location.search.includes('lv=');
 
+// ---------- assets (from assets.js) ----------
+const lin = c => (c /= 255) <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+const linHex = hex => { const n = parseInt(hex.slice(1), 16); return [lin(n >> 16 & 255), lin(n >> 8 & 255), lin(n & 255)]; };
+// One BufferGeometry per asset (glow parts left out, or only glow parts), coloured per vertex; palette entries can be swapped.
+function assetGeo(name, opts = {}) {
+  const a = window.TRICKLE_ASSETS[name], pos = [], col = [];
+  for (const [key, arr] of Object.entries(a.parts)) {
+    if ((key.startsWith('glow')) !== !!opts.glow) continue;
+    const c = linHex((opts.pal && opts.pal[key]) || a.pal[key]);
+    for (let k = 0; k < arr.length; k += 3) { pos.push(arr[k], arr[k + 1], arr[k + 2]); col.push(c[0], c[1], c[2]); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
+}
+const geoCache = {};
+const cachedGeo = name => geoCache[name] || (geoCache[name] = assetGeo(name));
+
 // ---------- rendering ----------
-let renderer, scene, camera, terrain, water, skirt, ring, props, treeIdx = [], trees, trunks, wheels = [], gateMesh, frameN = 0;
-const view = { yaw: 0, yawT: 0, zoom: 1 };
-const lin = hex => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255].map(c => c ** 2.2);
-const C = { grass: lin(0x8ed63c), grass2: lin(0x6fbf2e), soil: lin(0xb07a45), deep: lin(0x7c5330), earth: lin(0xd0a066),
-  rock: lin(0x9aa3ad), bed: lin(0xb8ad8c), rockD: lin(0x737d88), sand: lin(0xd9c38c), plaza: lin(0xeadfc4), pond: lin(0x3d8fd6),
-  layer1: lin(0x9a6a3c), layer3: lin(0x5c3c24), wDeep: lin(0x1f7fe0), wShal: lin(0x5cc4ff), foam: lin(0xf2fbff) };
+let renderer, scene, camera, terrain, water, skirt, ring, props, frameN = 0, gateMesh, wheels = [];
+let flora = [];   // instanced trees / bushes / rocks: { mesh, items: [{ i, s, r }] }
+const vcMat = () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const C = Object.fromEntries(Object.entries({ grass: '#8ed63c', grass2: '#7ccb35', soil: '#b07a45', deep: '#7c5330', earth: '#d0a066',
+  rock: '#9aa3ad', rockD: '#7d8792', sand: '#d9c38c', bed: '#b8ad8c', plaza: '#eadfc4', pond: '#3d8fd6', dam: '#bdb8ad',
+  layer1: '#9a6a3c', layer3: '#5c3c24', wDeep: '#1f7fe0', wShal: '#3aaeff', foam: '#f2fbff' }).map(([k, v]) => [k, linHex(v)]));
 const wx = x => x - HALF + .5;
 const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
@@ -385,112 +440,100 @@ function initRender() {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   document.body.prepend(renderer.domElement);
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(36, 1, 1, 500);
+  camera = new THREE.PerspectiveCamera(38, 1, .5, 600);
   scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x7a6a50, 1.6));
   const sun = new THREE.DirectionalLight(0xfff4e0, 2.2); sun.position.set(-30, 60, 25); scene.add(sun);
-  terrain = new THREE.Mesh(gridGeo(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+  terrain = new THREE.Mesh(gridGeo(), vcMat());
   water = new THREE.Mesh(gridGeo(), new THREE.MeshPhongMaterial({ vertexColors: true, transparent: true, opacity: .9,
     shininess: 70, specular: 0x88aacc }));
   scene.add(terrain, water);
-  // diorama sides: three rows per edge (surface, soil band, base) so the land reads as a solid block
+  // island sides: three rows per edge (surface, soil band, base) so the land reads as a solid block
   const sg = new THREE.BufferGeometry(), sp = new Float32Array(4 * N * 3 * 3), sc = new Float32Array(4 * N * 3 * 3), si = [];
   for (let e = 0; e < 4; e++) for (let k = 0; k < N - 1; k++) for (let r = 0; r < 2; r++) {
     const a = (e * N + k) * 3 + r, b = a + 3; si.push(a, b, a + 1, b, b + 1, a + 1); }
   sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setIndex(si);
   skirt = new THREE.Mesh(sg, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
   scene.add(skirt);
-  ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(48 * 3), 3)),
-    new THREE.LineBasicMaterial({ color: 0xffffff }));
-  ring.visible = false; scene.add(ring);
-  const fol = new THREE.ConeGeometry(.75, 1.9, 6); fol.translate(0, 1.6, 0);
-  const trk = new THREE.CylinderGeometry(.14, .18, .8, 5); trk.translate(0, .4, 0);
-  trees = new THREE.InstancedMesh(fol, new THREE.MeshLambertMaterial({ color: 0x3fa34d, flatShading: true }), 90);
-  trunks = new THREE.InstancedMesh(trk, new THREE.MeshLambertMaterial({ color: 0x8a5a34 }), 90);
-  scene.add(trees, trunks);
+  ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(56 * 3), 3)),
+    new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }));
+  ring.renderOrder = 5; ring.visible = false; ring.frustumCulled = false; scene.add(ring);   // its bounds move every frame
+  const FLORA = [['pine', 150], ['oak', 90], ['bush', 90], ['rock_a', 50], ['rock_b', 50]];
+  flora = FLORA.map(([name, cap]) => { const mesh = new THREE.InstancedMesh(cachedGeo(name), vcMat(), cap); scene.add(mesh); return { name, cap, mesh, items: [] }; });
   addEventListener('resize', resize); resize();
 }
-function resize() {
-  renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-}
+function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 
-// meshes that belong to one level: dam, houses, pond wheels, boulders, trees
+function disposeTree(o) { o.traverse(c => { if (c.isMesh) { if (!Object.values(geoCache).includes(c.geometry)) c.geometry.dispose(); c.material.dispose(); } }); }
+// meshes that belong to one level: dam, houses, pond wheels, trees, rocks
 function buildProps() {
-  if (props) scene.remove(props);
+  if (props) { scene.remove(props); disposeTree(props); }
   props = new THREE.Group(); scene.add(props); wheels = [];
-  const lam = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
-  for (const s of [-1, 1]) {   // two concrete piers with the sluice gate between them
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.3, 9.4, 1.6), lam(0xd6d2c8));
-    pier.position.set(wx(dam.x) + s * 2.65, DAM_TOP - 4.6, wx(dam.j)); props.add(pier);
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.6, .4, 2), lam(0xbdb8ad));
-    cap.position.set(wx(dam.x) + s * 2.65, DAM_TOP + .2, wx(dam.j)); props.add(cap);
-  }
-  gateMesh = new THREE.Mesh(new THREE.BoxGeometry(3, 7.6, 1.2), lam(0x4f6f8a)); props.add(gateMesh);
-  const rib = new THREE.Mesh(new THREE.BoxGeometry(3.1, .3, 1.35), lam(0x35506a));
-  rib.position.y = 1.5; gateMesh.add(rib); const r2 = rib.clone(); r2.position.y = -1.5; gateMesh.add(r2);
-  const roofG = new THREE.ConeGeometry(1.45, 1.1, 4); roofG.rotateY(Math.PI / 4);
+  const put = (geo, x, y, z, sx = K, sy = K, sz = K, ry = 0, mat = vcMat()) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.y = ry; props.add(m); return m; };
+  // dam: two concrete piers either side of the 3-cell sluice gate; heights are in height units, so y isn't scaled
+  for (const s of [-1, 1]) put(cachedGeo('dam_pier'), wx(dam.x) + s * 2.65 * K, DAM_TOP - 9.4, wx(dam.j), K, 1, K);
+  gateMesh = put(cachedGeo('dam_gate'), wx(dam.x), SILL + 3.8, wx(dam.j), K, 1, K);
   for (const v of villages) {
     for (const hs of v.houses) {
-      const g = new THREE.Group(); g.position.set(wx(hs.x), v.hv, wx(hs.j));
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.4, 1.7), lam(WALLS[hs.k])); body.position.y = .7;
-      const roof = new THREE.Mesh(roofG, lam(ROOFS[hs.k])); roof.position.y = 1.95;
-      const winMat = new THREE.MeshLambertMaterial({ color: 0x2b4a66, emissive: 0x000000 });
-      for (const sx of [-.42, .42]) for (const sz of [-.87, .87]) {
-        const win = new THREE.Mesh(new THREE.BoxGeometry(.36, .4, .05), winMat); win.position.set(sx, .9, sz); g.add(win); }
-      const door = new THREE.Mesh(new THREE.BoxGeometry(.4, .6, .06), lam(0x7a4a2a)); door.position.set(0, .3, .88);
-      g.add(body, roof, door); g.userData.win = winMat; hs.mesh = g; props.add(g);
+      const kind = HOUSE_KIND[hs.k], pal = { roof: ROOFS[hs.k], wall: WALLS[hs.k] };
+      const ry = (hs.k === 1 ? .25 : hs.k === 3 ? -.2 : 0);
+      put(assetGeo(kind, { pal }), wx(hs.x), v.hv, wx(hs.j), K, K, K, ry);
+      const winMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x000000 });
+      hs.win = put(assetGeo(kind, { glow: true }), wx(hs.x), v.hv, wx(hs.j), K, K, K, ry, winMat).material;
     }
-    // stone rim + water wheel at the intake pond
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.1, .28, 5, 12), lam(0xb9b4aa)); rim.rotation.x = Math.PI / 2;
-    rim.position.set(wx(v.px), v.hv + .05, wx(v.pj)); props.add(rim);
-    const wheel = new THREE.Group(); wheel.position.set(wx(v.px) + 2.6, v.hv + .9, wx(v.pj));
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(.9, .9, .35, 10), lam(0x8a5a34)); hub.rotation.x = Math.PI / 2;
-    const spin = new THREE.Group(); spin.add(hub);
-    for (let k = 0; k < 8; k++) { const p = new THREE.Mesh(new THREE.BoxGeometry(.18, .6, .55), lam(0x3db8ff));
-      const a = k * Math.PI / 4; p.position.set(Math.cos(a) * 1.05, Math.sin(a) * 1.05, 0); p.rotation.z = a; spin.add(p); }
-    wheel.add(spin); wheel.rotation.y = Math.PI / 2; props.add(wheel); wheels.push({ spin, v, last: 0, rate: 0 });
+    put(cachedGeo('pond_rim'), wx(v.px), v.hv - .05, wx(v.pj), K * .85, K, K * .85);
+    const wxp = wx(v.px) + 2.4 * K, wz = wx(v.pj);
+    const frame = put(cachedGeo('wheel_frame'), wxp, v.hv, wz, K * .9, K * .9, K * .9, Math.PI / 2);
+    const spin = new THREE.Mesh(cachedGeo('wheel_spin'), vcMat());
+    const hub = new THREE.Group(); hub.position.set(wxp, v.hv + 1.2 * K * .9, wz); hub.rotation.y = Math.PI / 2; hub.scale.setScalar(K * .9);
+    hub.add(spin); props.add(hub); wheels.push({ spin, v, last: 0, rate: 0 });
   }
-  // boulders on rock outcrops below the mountains
-  const r = rng(lvl * 13 + 1), bGeo = new THREE.DodecahedronGeometry(.8, 0), bMat = lam(0x9aa3ad);
-  for (let k = 0; k < 400; k++) { const x = 2 + Math.floor(r() * (N - 4)), j = 15 + Math.floor(r() * (N - 18)), i = id(x, j);
-    if (!(flag[i] & ROCK) || r() < .7) continue;
-    const b = new THREE.Mesh(bGeo, bMat); b.position.set(wx(x), h[i] + .2, wx(j)); b.rotation.set(r() * 3, r() * 3, 0); b.scale.setScalar(.6 + r() * .7); props.add(b); }
-  // trees: on plain grass, away from the river, the village and the dam
-  treeIdx = []; const tr = rng(lvl * 7 + 3);
-  for (let k = 0; k < 2000 && treeIdx.length < 90; k++) {
-    const x = 2 + Math.floor(tr() * (N - 4)), j = 15 + Math.floor(tr() * (N - 17)), i = id(x, j);
-    if (flag[i] || (Math.abs(x - dam.x) < 5 && j < 20)) continue;
-    if (villages.some(v => Math.hypot(x - v.x, j - v.j - 1) < 8.5)) continue;
+  // trees, bushes and rocks
+  const r = rng(lvl * 7 + 3);
+  for (const f of flora) f.items = [];
+  const pick = name => flora.find(f => f.name === name);
+  for (let k = 0; k < 9000; k++) {
+    const x = 3 + Math.floor(r() * (N - 6)), j = 3 + Math.floor(r() * (N - 6)), i = id(x, j), fg = flag[i];
+    const roll = r(), s = .75 + r() * .6, rot = r() * 6.28;
+    if (fg & ROCK) { if (roll < .05) { const f = pick(roll < .025 ? 'rock_a' : 'rock_b'); if (f.items.length < f.cap) f.items.push({ i, s: s * 1.1, r: rot }); } continue; }
+    if (fg || plaza[i] || (Math.abs(x - dam.x) < 7 && j < dam.j + 8)) continue;
     let lowNear = false;
-    for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) if (h0[id(clamp(x + a, 0, N - 1), clamp(j + b, 0, N - 1))] < h0[i] - .9) lowNear = true;
-    if (lowNear || tr() < .55) continue;
-    treeIdx.push({ i, s: .7 + tr() * .6, r: tr() * 6 });
+    for (let b = -4; b <= 4; b += 2) for (let a = -4; a <= 4; a += 2) if (h0[id(clamp(x + a, 0, N - 1), clamp(j + b, 0, N - 1))] < h0[i] - 1) lowNear = true;
+    if (lowNear) continue;
+    const f = pick(roll < .45 ? 'pine' : roll < .75 ? 'oak' : 'bush');
+    if (f.items.length < f.cap && r() < .5) f.items.push({ i, s, r: rot });
   }
-  trees.count = trunks.count = treeIdx.length; updateTrees();
+  for (const f of flora) f.mesh.count = f.items.length;
+  updateFlora();
 }
 const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-function updateTrees() {
-  treeIdx.forEach((t, k) => {
-    const gone = Math.abs(h[t.i] - h0[t.i]) > .35 || w[t.i] > .15;
-    V.set(wx(t.i % N), h[t.i] - .05, wx((t.i / N) | 0)); Q.setFromAxisAngle(Y, t.r); S.setScalar(gone ? 0 : t.s);
-    M4.compose(V, Q, S); trees.setMatrixAt(k, M4); trunks.setMatrixAt(k, M4);
-  });
-  trees.instanceMatrix.needsUpdate = trunks.instanceMatrix.needsUpdate = true;
+function updateFlora() {
+  for (const f of flora) {
+    const rock = f.name.startsWith('rock');
+    f.items.forEach((t, k) => {
+      const gone = !rock && (Math.abs(h[t.i] - h0[t.i]) > .35 || w[t.i] > .15);
+      V.set(wx(t.i % N), h[t.i] - .05, wx((t.i / N) | 0)); Q.setFromAxisAngle(Y, t.r); S.setScalar(gone ? 0 : t.s * K * .85);
+      M4.compose(V, Q, S); f.mesh.setMatrixAt(k, M4);
+    });
+    f.mesh.instanceMatrix.needsUpdate = true;
+  }
 }
 
 function landColour(i, out) {
-  const x = i % N, j = (i / N) | 0, n = .92 + .14 * noise[i], f = flag[i], dh = h[i] - h0[i];
+  const n = .92 + .14 * noise[i], f = flag[i], dh = h[i] - h0[i];
   let c;
   if (f & INTAKE) c = C.pond;
   else if (f & RES) c = C.sand;
-  else if (f & PROT) c = (f & GATE) ? C.rockD : C.plaza;
+  else if (f & DAM) c = C.dam;
+  else if (f & PROT) c = C.plaza;
   else if (f & ROCK) c = h[i] > 14.6 && noise[i] > .45 ? C.grass2 : (noise[i] > .5 ? C.rock : C.rockD);
   else {
     const sl = Math.max(Math.abs(h[Math.min(i + 1, N * N - 1)] - h[i]), Math.abs(h[Math.min(i + N, N * N - 1)] - h[i]));
-    c = sl > 1.1 ? C.soil : (noise[i] > .6 ? C.grass2 : C.grass);
+    c = sl > .8 ? C.soil : (noise[i] > .62 ? C.grass2 : C.grass);
     if (f & BED) c = mix3(c, noise[i] > .5 ? C.bed : C.sand, .75);   // dry riverbed: shows where water will run
     if (dh < -.25) c = mix3(c, -dh > 1.5 ? C.deep : C.soil, Math.min(1, (-dh - .25) / .5));
     else if (dh > .25) c = mix3(c, C.earth, Math.min(1, (dh - .25) / .5));
-    if (villages.some(v => Math.hypot(x - v.x, j - v.j - 1) < 5.5)) c = mix3(c, C.plaza, .55);
+    if (plaza[i]) c = mix3(c, C.plaza, .55);
   }
   out[0] = c[0] * n; out[1] = c[1] * n; out[2] = c[2] * n;
 }
@@ -506,7 +549,7 @@ function syncTerrain() {
   for (let e = 0; e < 4; e++) for (let k = 0; k < N; k++) {
     const [x, j] = e === 0 ? [k, 0] : e === 1 ? [N - 1, k] : e === 2 ? [N - 1 - k, N - 1] : [0, N - 1 - k], i = id(x, j);
     landColour(i, tmp);
-    const ys = [h[i], Math.min(h[i] - .6, h[i] * .55), -4], cs = [tmp, h[i] > 13 ? C.rockD : C.layer1, C.layer3];
+    const ys = [h[i], Math.min(h[i] - .6, h[i] * .55), -5], cs = [tmp, h[i] > 13 ? C.rockD : C.layer1, C.layer3];
     for (let r = 0; r < 3; r++) { const o = ((e * N + k) * 3 + r) * 3;
       sp[o] = wx(x); sp[o + 1] = ys[r]; sp[o + 2] = wx(j); sc[o] = cs[r][0]; sc[o + 1] = cs[r][1]; sc[o + 2] = cs[r][2]; }
   }
@@ -520,8 +563,8 @@ function syncWater(t) {
     p[i * 3] = wx(x); p[i * 3 + 2] = wx(j);
     p[i * 3 + 1] = d > .03 ? h[i] + d + .02 : h[i] - .6;
     const deep = Math.min(1, d / 2.5), s = spd[i];
-    const ripple = .5 + .5 * Math.sin(x * 1.9 + j * 1.3 - t * .006 * (1 + s)) * Math.sin(x * .7 - j * 2.1 + t * .004);
-    const foam = clamp((s - 1.6) * .18 + (ripple - .62) * (s > .6 ? 1.5 : .5), 0, .65);
+    const ripple = .5 + .5 * Math.sin(x * 1.3 + j * .9 - t * .006 * (1 + s)) * Math.sin(x * .5 - j * 1.5 + t * .004);
+    const foam = clamp((s - 2.6) * .12 + (ripple - .64) * (s > .6 ? 1.2 : .5), 0, .5);
     const q = mix3(mix3(C.wShal, C.wDeep, deep), C.foam, foam);
     c[i * 3] = q[0]; c[i * 3 + 1] = q[1]; c[i * 3 + 2] = q[2];
   }
@@ -535,71 +578,107 @@ function heightAt(x, z) {   // bilinear terrain height at grid coords
   return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
 }
 
-function placeCamera() {
+// ---------- camera: a close view you move around; target in grid coords ----------
+const view = { yaw: 0, yawT: 0, zoom: 1, x: HALF, z: HALF, ty: 6, fly: null };
+const PITCH = 1.0, ZMIN = .4, ZMAX = 2.2;
+function camDist() {
+  const tf = Math.tan(camera.fov * Math.PI / 360);
+  return 23 / (tf * Math.min(camera.aspect, 1.1)) / view.zoom;   // ~46 cells across at zoom 1
+}
+function flyTo(x, z, dur = 1) { view.fly = { x0: view.x, z0: view.z, x1: x, z1: z, t: 0, dur }; }
+function startIntro() {
+  const v = villages[0]; view.x = v.x; view.z = v.j; view.zoom = 1; view.yaw = view.yawT = 0;
+  view.fly = { x0: v.x, z0: v.j, x1: dam.x, z1: dam.j + 12, t: -.8, dur: 2.6 };
+}
+function panBy(dxPx, dyPx) {
+  const scale = 2 * camDist() * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
+  // the ground follows the fingers: screen-right is (cos, -sin), screen-up is forward (-sin, -cos)
+  const cs = Math.cos(view.yaw), sn = Math.sin(view.yaw), fy = dyPx * scale / Math.sin(PITCH);
+  view.x += -cs * dxPx * scale - sn * fy;
+  view.z += sn * dxPx * scale - cs * fy;
+  view.x = clamp(view.x, 0, N - 1); view.z = clamp(view.z, 0, N - 1); view.fly = null;
+}
+function placeCamera(dt) {
+  if (view.fly) { const f = view.fly; f.t += dt / f.dur; const k = sstep(clamp(f.t, 0, 1));
+    view.x = f.x0 + (f.x1 - f.x0) * k; view.z = f.z0 + (f.z1 - f.z0) * k; if (f.t >= 1) view.fly = null; }
   view.yaw += (view.yawT - view.yaw) * .15;
-  const fov = camera.fov * Math.PI / 360, asp = camera.aspect;
-  const dist = Math.max(N * .62 / (Math.tan(fov) * Math.min(asp, 1.2)), N * .55 / Math.tan(fov)) / view.zoom;
-  const pitch = .98, ty = 4, tz = 3;
-  camera.position.set(Math.sin(view.yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, tz + Math.cos(view.yaw) * Math.cos(pitch) * dist);
-  camera.lookAt(0, ty, tz);
+  view.ty += (heightAt(view.x, view.z) + 1 - view.ty) * .08;
+  const d = camDist(), tx = wx(view.x), tz = wx(view.z);
+  camera.position.set(tx + Math.sin(view.yaw) * Math.cos(PITCH) * d, view.ty + Math.sin(PITCH) * d, tz + Math.cos(view.yaw) * Math.cos(PITCH) * d);
+  camera.lookAt(tx, view.ty, tz);
 }
 
 function drawFrame(t, dt) {
   frameN++;
-  if (dirty) { syncTerrain(); dirty = false; if (frameN % 6 === 0) updateTrees(); }
-  else if (frameN % 30 === 0) updateTrees();
+  if (dirty) { syncTerrain(); dirty = false; if (frameN % 6 === 0) updateFlora(); }
+  else if (frameN % 30 === 0) updateFlora();
   syncWater(t);
-  gateMesh.position.set(wx(dam.x), SILL + 3.8 + sstep(gateT) * 6, wx(dam.j));
+  gateMesh.position.y = SILL + 3.8 + sstep(gateT) * 6;
   for (const wh of wheels) { const rate = (wh.v.got - wh.last) / Math.max(dt, 1e-3); wh.last = wh.v.got;
-    wh.rate += (Math.min(rate, 6) - wh.rate) * .05; wh.spin.rotation.z -= wh.rate * dt * .6; }
+    wh.rate += (Math.min(rate, 8) - wh.rate) * .05; wh.spin.rotation.x -= wh.rate * dt * .45; }
   villages.forEach(v => { const lit = Math.floor(v.houses.length * Math.min(1, v.got / v.need) + 1e-6);
-    v.houses.forEach((hs, k) => hs.mesh.userData.win.emissive.setHex(k < lit ? 0xffc94a : 0x000000)); });
+    v.houses.forEach((hs, k) => hs.win.emissive.setHex(k < lit ? 0xffc94a : 0x000000)); });
   if (ptr.aim && ptr.sculpt) {
     const pa = ring.geometry.attributes.position.array, [cx, cz] = ptr.aim;
-    for (let k = 0; k < 48; k++) { const a = k / 48 * Math.PI * 2, x = cx + Math.cos(a) * BRUSH, z = cz + Math.sin(a) * BRUSH;
-      pa[k * 3] = wx(x); pa[k * 3 + 1] = heightAt(x, z) + .2; pa[k * 3 + 2] = wx(z); }
+    for (let k = 0; k < 56; k++) { const a = k / 56 * Math.PI * 2, x = cx + Math.cos(a) * BRUSH, z = cz + Math.sin(a) * BRUSH;
+      pa[k * 3] = wx(x); pa[k * 3 + 1] = heightAt(x, z) + .25; pa[k * 3 + 2] = wx(z); }
     ring.geometry.attributes.position.needsUpdate = true; ring.material.color.setHex(tool === 'dig' ? 0xffffff : 0xffd23f); ring.visible = true;
   } else ring.visible = false;
-  placeCamera();
+  placeCamera(dt);
   renderer.render(scene, camera);
   liveMeters();
 }
 
-// ---------- input: one finger sculpts, two fingers turn + zoom ----------
-const ptr = { map: new Map(), sculpt: false, aim: null, g: null, last: null };
+// ---------- input: one finger sculpts (aimed above the fingertip), two fingers move/turn/zoom ----------
+const ptr = { map: new Map(), sculpt: false, aim: null, g: null, last: null, startAt: 0 };
 const ray = new THREE.Raycaster(), ndcV = new THREE.Vector2();
-function aimAt(e) {
-  ndcV.set(e.x / innerWidth * 2 - 1, -(e.y / innerHeight) * 2 + 1);
+function aimAt(p) {
+  ndcV.set(p.x / innerWidth * 2 - 1, -(p.y / innerHeight) * 2 + 1);
   ray.setFromCamera(ndcV, camera);
   const hit = ray.intersectObject(terrain)[0];
   ptr.aim = hit ? [hit.point.x + HALF - .5, hit.point.z + HALF - .5] : null;
 }
 function twoFinger() {
   const [a, b] = [...ptr.map.values()];
-  return { ang: Math.atan2(b.y - a.y, b.x - a.x), dist: Math.hypot(b.x - a.x, b.y - a.y) || 1 };
+  return { ang: Math.atan2(b.y - a.y, b.x - a.x), dist: Math.hypot(b.x - a.x, b.y - a.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
 }
+const aimPoint = e => ({ x: e.clientX, y: e.clientY - (e.pointerType === 'touch' ? FINGER_LIFT : 0) });
 function bindInput() {
   const cv = renderer.domElement;
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('pointerdown', e => {
     if (!panel.classList.contains('hidden')) return;
-    cv.setPointerCapture(e.pointerId);
-    ptr.map.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button, x0: e.clientX, yaw0: view.yawT });
-    if (ptr.map.size === 2) { ptr.sculpt = false; ptr.g = { ...twoFinger(), yaw0: view.yawT, zoom0: view.zoom }; }
+    cv.setPointerCapture(e.pointerId); view.fly = null;
+    ptr.map.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button });
+    if (ptr.map.size === 2) { ptr.sculpt = false; ptr.aim = null; ptr.g = { ...twoFinger(), yaw0: view.yawT, zoom0: view.zoom }; }
     else if (ptr.map.size === 1 && e.button === 0 && (state === 'play' || state === 'dry')) {
-      ptr.sculpt = true; ptr.last = { x: e.clientX, y: e.clientY }; hideHint(); }
+      // a short wait so the first finger of a two-finger move doesn't leave a dent
+      ptr.sculpt = true; ptr.startAt = performance.now() + (e.pointerType === 'touch' ? 90 : 0); ptr.last = aimPoint(e); hideHint(); }
   });
   cv.addEventListener('pointermove', e => {
     const p = ptr.map.get(e.pointerId); if (!p) return;
-    p.x = e.clientX; p.y = e.clientY;
-    if (ptr.map.size >= 2 && ptr.g) { const g = twoFinger(); view.yawT = view.yaw = ptr.g.yaw0 - (g.ang - ptr.g.ang);
-      view.zoom = clamp(ptr.g.zoom0 * g.dist / ptr.g.dist, .7, 2.4); }
-    else if (p.btn === 2) view.yawT = view.yaw = p.yaw0 - (p.x - p.x0) * .01;
-    else if (ptr.sculpt) ptr.last = { x: e.clientX, y: e.clientY };
+    const px = p.x, py = p.y; p.x = e.clientX; p.y = e.clientY;
+    if (ptr.map.size >= 2 && ptr.g) {
+      const g = twoFinger(); view.yawT = view.yaw = ptr.g.yaw0 + (g.ang - ptr.g.ang);   // the map turns with the fingers
+      view.zoom = clamp(ptr.g.zoom0 * g.dist / ptr.g.dist, ZMIN, ZMAX);
+      panBy(g.mx - ptr.g.mx, g.my - ptr.g.my); ptr.g.mx = g.mx; ptr.g.my = g.my;
+    } else if (p.btn === 2 || p.btn === 1) panBy(p.x - px, p.y - py);
+    else if (ptr.sculpt) ptr.last = aimPoint(e);
   });
-  const up = e => { ptr.map.delete(e.pointerId); if (ptr.map.size < 2) ptr.g = null; if (ptr.map.size === 0) { ptr.sculpt = false; ptr.aim = null; } };
+  const up = e => {
+    ptr.map.delete(e.pointerId);
+    if (ptr.map.size < 2) ptr.g = null;
+    if (ptr.map.size === 0) { ptr.sculpt = false; ptr.aim = null; }
+  };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-  cv.addEventListener('wheel', e => { e.preventDefault(); view.zoom = clamp(view.zoom * (e.deltaY < 0 ? 1.1 : .9), .7, 2.4); }, { passive: false });
+  cv.addEventListener('wheel', e => { e.preventDefault(); view.zoom = clamp(view.zoom * (e.deltaY < 0 ? 1.1 : .9), ZMIN, ZMAX); }, { passive: false });
+  const keys = new Set();
+  addEventListener('keydown', e => { keys.add(e.key.toLowerCase()); if (e.key === 'q') view.yawT += Math.PI / 2; if (e.key === 'e') view.yawT -= Math.PI / 2; });
+  addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+  setInterval(() => { const s = 6; let dx = 0, dy = 0;
+    if (keys.has('a') || keys.has('arrowleft')) dx += s; if (keys.has('d') || keys.has('arrowright')) dx -= s;
+    if (keys.has('w') || keys.has('arrowup')) dy += s; if (keys.has('s') || keys.has('arrowdown')) dy -= s;
+    if (dx || dy) panBy(dx, dy); }, 16);
 }
 
 $('digBtn').onclick = () => setTool('dig');
@@ -608,16 +687,20 @@ $('tapBtn').onclick = openDam;
 $('rotBtn').onclick = () => { view.yawT -= Math.PI / 2; };
 $('restartBtn').onclick = () => play(lvl);
 $('levelsBtn').onclick = showLevels;
+$('goDam').onclick = () => flyTo(dam.x, dam.j + 12);
 
 // ---------- test hooks ----------
-// #sim: auto-solve every level headlessly and list the results.
-// ?lv=N[&solve=1][&t=SIM_SECONDS][&yaw=RAD][&zoom=Z]: show a level, optionally solved and run, for screenshots.
+// #sim: auto-solve every level headlessly and list the results (and check the dam holds while shut).
+// ?lv=N[&solve=1][&t=SIM_SECONDS][&yaw=RAD][&zoom=Z][&at=village|dam]: show a level for screenshots.
 function runSim() {
   const out = LEVELS.map((l, n) => {
-    loadLevel(n); const ok = autoSolve(), bagAfter = bag; gateOpen = true; let k = 0;
-    while (state === 'play' && k < 30000) { simStep(); k++; }
-    return `${n + 1} ${l.name}: ${ok ? '' : 'NO PATH '}${state} after ${(k * DT).toFixed(0)}s sim, reservoir left ${Math.round(100 * resWater() / res0)}%` +
-      `, stars ${state === 'won' ? starsFor() : 0}, bag ${Math.round(bagAfter)}, got ${villages.map(v => Math.round(v.got) + '/' + v.need).join(' ')}`;
+    loadLevel(n);
+    for (let k = 0; k < 300; k++) simStep();
+    const leak = res0 - resWater();
+    const ok = autoSolve(), bagAfter = bag; gateOpen = true; let k = 0;
+    while (state === 'play' && k < 40000) { simStep(); k++; }
+    return `${n + 1} ${l.name}: ${ok ? '' : 'NO PATH '}${state} after ${(k * DT).toFixed(0)}s sim (${(k / STEPS_PER_SEC).toFixed(0)}s real), reservoir left ${Math.round(100 * resWater() / res0)}%` +
+      `, stars ${state === 'won' ? starsFor() : 0}, leak shut ${leak.toFixed(2)}, bag ${Math.round(bagAfter)}, got ${villages.map(v => Math.round(v.got) + '/' + v.need).join(' ')}`;
   });
   document.body.innerHTML = '<pre id="out">' + out.join('\n') + '</pre>';
 }
@@ -625,7 +708,7 @@ function runSim() {
 let lastT = 0, acc = 0;
 function frame(t) {
   const dt = Math.min(.1, (t - (lastT || t)) / 1000); lastT = t;
-  if (ptr.sculpt && ptr.last) { aimAt(ptr.last); if (ptr.aim) { sculpt(ptr.aim[0], ptr.aim[1], dt); ui(); } }
+  if (ptr.sculpt && ptr.last && performance.now() >= ptr.startAt) { aimAt(ptr.last); if (ptr.aim) { sculpt(ptr.aim[0], ptr.aim[1], dt); ui(); } }
   acc += dt * STEPS_PER_SEC; let n = 0;
   while (acc >= 1 && n < 12) { simStep(); acc--; n++; }
   if (acc > 1) acc = 0;
@@ -640,7 +723,10 @@ else {
     loadLevel(+q.get('lv') - 1); if (q.get('solve')) autoSolve();
     const secs = +(q.get('t') || 0); if (secs) gateOpen = true;
     for (let k = 0; k < secs / DT; k++) simStep();
-    view.yaw = view.yawT = +(q.get('yaw') || 0); view.zoom = +(q.get('zoom') || 1); ui();
+    view.fly = null; view.yaw = view.yawT = +(q.get('yaw') || 0); view.zoom = +(q.get('zoom') || 1);
+    const at = q.get('at'); if (at === 'village') { view.x = villages[0].x; view.z = villages[0].j - 4; } else if (at === 'dam') { view.x = dam.x; view.z = dam.j + 10; }
+    else { view.x = HALF; view.z = HALF; }
+    ui();
   } else { loadLevel(Math.min(save.unlocked, LEVELS.length) - 1); showLevels(); }
   requestAnimationFrame(frame);
 }

@@ -18,6 +18,10 @@ Each lives in its own folder as `index.html` with a ⊞ button back to the launc
 Rally (in `racer/`) and Trickle are the 3D games: Rally loads a vendored three.js r159 (`racer/three.min.js`,
 MIT, licence alongside) and Barlow Condensed (`racer/fonts/`, OFL) so it still works offline; Trickle loads
 that same `../racer/three.min.js`, so keep it there.
+Trickle's props (houses, dam, water wheel, trees, rocks) are modelled in Blender: `tools/trickle_assets.py` builds
+`tools/trickle_assets.blend` and exports `trickle/assets.js` (plain triangles + named colours, no engine format).
+Rebuild everything with `blender -b --factory-startup -P tools/trickle_assets.py -- all tools/trickle_assets.blend trickle/assets.js`,
+or after hand-editing the .blend: `blender -b tools/trickle_assets.blend -P tools/trickle_assets.py -- export trickle/assets.js`.
 Open `trickle/index.html#sim` to auto-solve every Trickle level and list the results.
 Open `racer/index.html#sim` to drive six autopilot laps headlessly; the stats land in the page title.
 `phagocyte.html` is also here but isn't on the launcher grid — reach it directly at

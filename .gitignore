@@ -8,3 +8,4 @@ _local/
 *.glb
 .icon-build/
 _swatches/
+*.blend1
