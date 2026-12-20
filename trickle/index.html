@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Trickle</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #2a1a10; overflow: hidden; color: #fff;
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  canvas { position: fixed; left: 0; top: 0; touch-action: none; }
+  #top { position: fixed; left: 0; right: 0; top: 0; padding: calc(8px + env(safe-area-inset-top)) 8px 0;
+    display: flex; align-items: center; gap: 8px; z-index: 10; }
+  #title { flex: 1; text-align: center; font-weight: 800; font-size: 17px; text-shadow: 0 1px 3px #0008; }
+  .btn { padding: 7px 12px; background: rgba(40,24,12,.8); color: #ffe9c8; border: 1px solid #c08a50;
+    border-radius: 8px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+  #meter { position: fixed; left: 50%; transform: translateX(-50%); top: calc(46px + env(safe-area-inset-top));
+    width: min(300px, 70vw); height: 12px; border-radius: 6px; background: rgba(20,12,6,.6);
+    border: 1px solid #ffffff55; overflow: hidden; z-index: 10; pointer-events: none; }
+  #meterFill { height: 100%; width: 100%; background: linear-gradient(90deg, #2f8bff, #8fd3ff); }
+  .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: #ffd23f; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 0 8px calc(10px + env(safe-area-inset-bottom));
+    display: flex; gap: 8px; justify-content: center; z-index: 10; }
+  #bar button { flex: 1; max-width: 140px; padding: 12px 6px; font: inherit; font-size: 16px; font-weight: 800;
+    border-radius: 12px; border: 2px solid #c08a50; background: rgba(40,24,12,.85); color: #ffe9c8; cursor: pointer; }
+  #bar button.on { background: #ffd23f; color: #3a2000; border-color: #ffd23f; }
+  #bar button.tap { background: #2f8bff; color: #fff; border-color: #8fd3ff; }
+  #bar button:disabled { opacity: .45; }
+  #hint { position: fixed; left: 0; right: 0; bottom: calc(70px + env(safe-area-inset-bottom)); text-align: center;
+    font-size: 14px; font-weight: 600; pointer-events: none; transition: opacity .6s; padding: 0 20px;
+    text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+  #panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(360px, 92vw); z-index: 20;
+    background: rgba(42,26,16,.96); border: 2px solid #c08a50; border-radius: 18px; padding: 22px 18px; text-align: center;
+    box-shadow: 0 10px 40px #000a; max-height: 90vh; overflow-y: auto; }
+  #panel h1 { font-size: 36px; color: #8fd3ff; letter-spacing: 1px; text-shadow: 0 2px 0 #1b4f8a; }
+  #panel h2 { font-size: 28px; color: #9be36b; }
+  #panel p { font-size: 15px; line-height: 1.45; color: #ffe9c8; margin: 10px 0; }
+  .stars { font-size: 38px; letter-spacing: 4px; color: #ffd23f; margin: 6px 0; }
+  .stars .off { color: #5a4030; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 4px; }
+  .grid button { aspect-ratio: 1; border-radius: 12px; border: 2px solid #c08a50; background: #5a3a22; color: #fff;
+    font: inherit; font-weight: 800; font-size: 20px; cursor: pointer; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px; }
+  .grid button small { font-size: 11px; color: #ffd23f; letter-spacing: 1px; }
+  .grid button:disabled { opacity: .3; }
+  .act { display: flex; gap: 10px; justify-content: center; margin-top: 16px; }
+  .act button { flex: 1; padding: 12px; font: inherit; font-weight: 800; font-size: 17px; border-radius: 12px;
+    border: 2px solid #c08a50; background: #5a3a22; color: #fff; cursor: pointer; }
+  .act button.go { background: #ffd23f; color: #3a2000; border-color: #ffd23f; }
+  .link { margin-top: 14px; background: none; border: none; color: #ffcf96; font: inherit; font-size: 14px;
+    text-decoration: underline; cursor: pointer; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="top">
+  <button class="btn" id="levelsBtn">⊞ Levels</button>
+  <div id="title"></div>
+  <button class="btn" id="restartBtn">↻</button>
+</div>
+<div id="meter"><div id="meterFill"></div><div class="tick" id="t3"></div><div class="tick" id="t2"></div></div>
+<div id="hint"></div>
+<div id="bar">
+  <button id="digBtn" class="on">⛏ Dig</button>
+  <button id="buildBtn">🧱 Build <span id="bag">0</span></button>
+  <button id="tapBtn" class="tap">💧 Open tap</button>
+</div>
+<div id="panel" class="hidden"></div>
+<script>
+'use strict';
+// Trickle: shape the land so water from the spring reaches every thirsty sprout.
+// The world is a W x H grid of cells. Dig turns earth into air (and fills your bag);
+// Build spends the bag to put earth back. Rock can't be touched. Water is a simple
+// cellular sim: fall, slide diagonally, then flow sideways, remembering its direction.
+
+const W = 48, H = 72;
+const AIR = 0, DIRT = 1, ROCK = 2, WATER = 3, BUILT = 4, ROOT = 5;
+const STEPS_PER_SEC = 60, BRUSH = 2.6, STORE = 'trickle-v1';
+const STAR3 = 0.75, STAR2 = 0.4;      // water left at the last bloom, as a share of the most you could have left
+const FLOWERS = ['#ff6fa8', '#ffd23f', '#b07cff', '#ff8c42'];
+
+const save = { unlocked: 1, stars: {} };
+try { Object.assign(save, JSON.parse(localStorage.getItem(STORE))); } catch (e) {}
+const persist = () => { try { localStorage.setItem(STORE, JSON.stringify(save)); } catch (e) {} };
+
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+// ---------- levels ----------
+// Each level paints the grid with a few shape helpers. spring = [x, y]: water appears at that cell.
+// sprout = [x, y, need]: roots fill cells x-2..x+2, rows y..y+1; the plant stands on top of them.
+const LEVELS = [
+  { name: 'Dig Down', water: 220, bag: 0,
+    hint: 'Drag to dig a path down to the thirsty sprout, then open the tap.',
+    spring: [24, 4], sprouts: [[24, 57, 70]],
+    draw(g) { g.ground(() => 20); g.rect(18, 47, 30, 56, AIR); } },
+  { name: 'Around the Rock', water: 240, bag: 0,
+    hint: 'Rock can’t be dug. Find a way around it.',
+    spring: [12, 4], sprouts: [[14, 58, 70]],
+    draw(g) { g.ground(() => 18); g.rect(3, 27, 30, 30, ROCK); g.rect(8, 50, 21, 57, AIR); g.speck(2, 10); } },
+  { name: 'Skylight', water: 240, bag: 0,
+    hint: 'The sprout sits on a ledge in a cavern. Make the water fall on it.',
+    spring: [8, 4], sprouts: [[36, 46, 70]],
+    draw(g) { g.ground(() => 16); g.rect(1, 24, 46, 62, AIR); g.rect(28, 46, 44, 48, ROCK);
+      g.rect(0, 63, 47, 71, ROCK); g.speck(3, 6); } },
+  { name: 'Fork in the Road', water: 300, bag: 0,
+    hint: 'Two sprouts — split the stream.',
+    spring: [24, 4], sprouts: [[9, 60, 50], [39, 60, 50]],
+    draw(g) { g.ground(() => 16); g.line(24, 25, 24, 40, 3, ROCK); g.rect(4, 52, 14, 59, AIR); g.rect(34, 52, 44, 59, AIR);
+      g.speck(4, 8); } },
+  { name: 'The Gap', water: 260, bag: 30,
+    hint: 'Tap Build and drag to lay earth across the gap. Digging refills your bag.',
+    spring: [8, 4], sprouts: [[40, 30, 60]],
+    draw(g) { g.ground(x => x < 30 ? 22 : 30); g.rect(18, 22, 29, 64, AIR); g.rect(0, 65, 47, 71, ROCK);
+      g.rect(17, 22, 17, 64, ROCK); g.rect(30, 30, 30, 64, ROCK); } },
+  { name: 'Zigzag', water: 340, bag: 0,
+    hint: 'A long way down. Follow the gaps in the rock.',
+    spring: [6, 3], sprouts: [[10, 66, 60]],
+    draw(g) { g.ground(() => 12); g.rect(0, 22, 36, 24, ROCK); g.rect(12, 34, 47, 36, ROCK); g.rect(0, 46, 36, 48, ROCK);
+      g.rect(4, 58, 17, 65, AIR); g.speck(6, 6); } },
+  { name: 'Sinkholes', water: 260, bag: 0,
+    hint: 'The water knows the way downhill — plug the holes so it gets there.',
+    spring: [4, 3], sprouts: [[42, 29, 60]],
+    draw(g) { g.ground(x => 14 + Math.floor(x * 0.36)); g.disc(16, 46, 8, AIR); g.disc(32, 54, 9, AIR);
+      g.rect(15, 18, 17, 40, AIR); g.rect(28, 23, 30, 46, AIR); g.rect(0, 66, 47, 71, ROCK); } },
+  { name: 'Over the Hump', water: 280, bag: 0,
+    hint: 'Water can’t climb. Build a gutter to carry it over the hill.',
+    spring: [8, 6], sprouts: [[39, 40, 60]],
+    draw(g) { g.ground(() => 40); g.disc(24, 41, 10, ROCK); g.rect(0, 62, 47, 71, ROCK); } },
+  { name: 'Deep Roots', water: 320, bag: 0,
+    hint: 'All the way to the bottom.',
+    spring: [24, 3], sprouts: [[24, 68, 80]],
+    draw(g) { g.ground(() => 10); g.rect(18, 62, 30, 67, AIR);
+      const r = rng(9); for (let i = 0; i < 9; i++) g.disc(4 + r() * 40, 18 + i * 5, 2 + r() * 3, ROCK); } },
+  { name: 'Three Friends', water: 380, bag: 0,
+    hint: 'Three sprouts, one spring.',
+    spring: [24, 3], sprouts: [[40, 18, 45], [8, 44, 45], [26, 66, 45]],
+    draw(g) { g.ground(x => x > 34 ? 18 : 14); g.rect(3, 36, 14, 43, AIR); g.rect(20, 59, 32, 65, AIR);
+      g.rect(16, 28, 34, 30, ROCK); g.speck(10, 8); } },
+  { name: 'Two Gaps', water: 320, bag: 20,
+    hint: 'Bridges, plural.',
+    spring: [5, 4], sprouts: [[43, 34, 60]],
+    draw(g) { g.ground(x => x < 20 ? 20 : x < 37 ? 26 : 34); g.rect(14, 20, 19, 64, AIR); g.rect(31, 26, 36, 64, AIR);
+      g.rect(0, 65, 47, 71, ROCK); } },
+  { name: 'Grand Garden', water: 460, bag: 0,
+    hint: 'Water the whole garden.',
+    spring: [24, 3], sprouts: [[6, 22, 40], [42, 22, 40], [12, 62, 45], [36, 62, 45]],
+    draw(g) { g.ground(() => 22); g.disc(24, 26, 4, ROCK); g.rect(8, 38, 40, 40, ROCK); g.rect(22, 41, 26, 66, ROCK);
+      g.rect(6, 54, 18, 61, AIR); g.rect(30, 54, 42, 61, AIR); g.speck(12, 6); } },
+];
+
+// ---------- world state ----------
+const cell = new Uint8Array(W * H), orig = new Uint8Array(W * H), grass = new Uint8Array(W * H);
+const flowDir = new Int8Array(W * H), moved = new Uint32Array(W * H), noise = new Float32Array(W * H);
+const rootOf = new Int8Array(W * H), groundY = new Int16Array(W), cave = new Uint8Array(W * H);
+let L, lvl = 0, spring, sprouts, waterLeft, bag, tapOpen, tick, lastActive, state, wonAt, tool = 'dig';
+const idx = (x, y) => y * W + x;
+const inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+
+function painter() {
+  const set = (x, y, t) => { x = Math.round(x); y = Math.round(y); if (inb(x, y)) cell[idx(x, y)] = t; };
+  return {
+    ground(f) { for (let x = 0; x < W; x++) { const s = f(x); groundY[x] = s; for (let y = s; y < H; y++) set(x, y, DIRT); } },
+    rect(x0, y0, x1, y1, t) { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) set(x, y, t); },
+    disc(cx, cy, r, t) { for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++)
+      if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) set(x, y, t); },
+    line(x0, y0, x1, y1, r, t) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0)) + 1;
+      for (let i = 0; i <= n; i++) this.disc(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, r, t); },
+    // a sprinkle of small boulders in the dirt (never near the spring or the sprouts)
+    speck(seed, count) { const r = rng(seed * 77);
+      for (let i = 0; i < count; i++) { const x = 2 + r() * 44, y = 22 + r() * 44, rad = 1 + r() * 1.6;
+        if (Math.hypot(x - L.spring[0], y - L.spring[1]) < 8) continue;
+        if (L.sprouts.some(s => Math.abs(x - s[0]) < 8 && y > s[1] - 9 && y < s[1] + 4)) continue;
+        for (let yy = Math.floor(y - rad); yy <= y + rad; yy++) for (let xx = Math.floor(x - rad); xx <= x + rad; xx++)
+          if (inb(xx, yy) && cell[idx(xx, yy)] === DIRT && (xx - x) ** 2 + (yy - y) ** 2 <= rad * rad) cell[idx(xx, yy)] = ROCK; } },
+  };
+}
+
+function loadLevel(n) {
+  lvl = n; L = LEVELS[n];
+  cell.fill(AIR); groundY.fill(H); flowDir.fill(0); moved.fill(0); rootOf.fill(-1);
+  L.draw(painter());
+  spring = { x: L.spring[0], y: L.spring[1] };
+  for (let y = 0; y <= spring.y + 1; y++) for (let x = spring.x - 1; x <= spring.x + 1; x++)
+    if (cell[idx(x, y)] !== ROCK || y >= spring.y) cell[idx(x, y)] = AIR;
+  sprouts = L.sprouts.map(([x, y, need], i) => {
+    for (let yy = y - 3; yy < y; yy++) for (let xx = x - 1; xx <= x + 1; xx++) cell[idx(xx, yy)] = AIR;
+    for (let yy = y; yy <= y + 1; yy++) for (let xx = x - 2; xx <= x + 2; xx++) { cell[idx(xx, yy)] = ROOT; rootOf[idx(xx, yy)] = i; }
+    return { x, y, need, got: 0, fullAt: 0, col: FLOWERS[i % FLOWERS.length] };
+  });
+  orig.set(cell);
+  const r = rng(n * 131 + 7);
+  for (let i = 0; i < W * H; i++) noise[i] = r();
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {   // smooth a little so earth looks clumpy, not static
+    const i = idx(x, y), c = (noise[idx((x >> 2) << 2, (y >> 2) << 2)] + noise[i]) / 2; noise[i] = c;
+    cave[i] = orig[i] !== AIR || y >= groundY[x] ? 1 : 0;   // below the land line: earthy cave wall, not sky
+    grass[i] = cell[i] === DIRT && (y === 0 || orig[idx(x, y - 1)] === AIR) && y < 40 ? 1 : 0;
+  }
+  waterLeft = L.water; bag = L.bag; tapOpen = false; tick = 0; lastActive = 0; state = 'play'; wonAt = 0;
+  setTool('dig');
+  ui();
+}
+
+// ---------- simulation ----------
+function step() {
+  tick++;
+  if (tapOpen && waterLeft > 0 && tick % 2 === 0) {
+    const i = idx(spring.x, spring.y);
+    if (cell[i] === AIR) { cell[i] = WATER; flowDir[i] = tick & 4 ? 1 : -1; moved[i] = tick; waterLeft--; }
+  }
+  const ltr = tick & 1;
+  for (let y = H - 1; y >= 0; y--) {
+    for (let k = 0; k < W; k++) {
+      const x = ltr ? k : W - 1 - k, i = idx(x, y);
+      if (cell[i] !== WATER || moved[i] === tick) continue;
+      // roots drink any water touching them
+      let drank = false;
+      for (const [dx, dy] of NB) {
+        const nx = x + dx, ny = y + dy; if (!inb(nx, ny)) continue;
+        const s = rootOf[idx(nx, ny)];
+        if (s >= 0 && sprouts[s].got < sprouts[s].need) {
+          cell[i] = AIR; if (++sprouts[s].got >= sprouts[s].need) sprouts[s].fullAt = performance.now();
+          lastActive = tick; drank = true; break;
+        }
+      }
+      if (drank) continue;
+      // fall (up to 2 cells)
+      if (y + 1 < H && cell[i + W] === AIR) {
+        let ny = y + 1; if (ny + 1 < H && cell[i + 2 * W] === AIR) ny++;
+        move(i, idx(x, ny)); lastActive = tick; continue;
+      }
+      // slide diagonally down (only through an open side, so it can't leak through corners)
+      let d = flowDir[i] || 1;
+      if (y + 1 < H && slide(x, y, i, d)) continue;
+      if (y + 1 < H && slide(x, y, i, -d)) continue;
+      // flow sideways up to 2 cells, stopping over a drop
+      if (flow(x, y, i, d)) continue;
+      if (!flow(x, y, i, -d)) flowDir[i] = -d;
+    }
+  }
+  if ((state === 'play' || state === 'dry') && sprouts.every(s => s.got >= s.need)) {
+    state = 'won'; wonAt = performance.now(); onWin();
+  } else if (state === 'play' && tapOpen && waterLeft === 0 && tick - lastActive > 240) {
+    state = 'dry'; onDry();
+  }
+}
+const NB = [[0, 1], [-1, 0], [1, 0], [0, -1]];
+function move(a, b) { cell[b] = WATER; flowDir[b] = flowDir[a]; moved[b] = tick; cell[a] = AIR; }
+function slide(x, y, i, d) {
+  const nx = x + d; if (nx < 0 || nx >= W) return false;
+  if (cell[idx(nx, y)] === AIR && cell[idx(nx, y + 1)] === AIR) { flowDir[i] = d; move(i, idx(nx, y + 1)); lastActive = tick; return true; }
+  return false;
+}
+function flow(x, y, i, d) {
+  let nx = x;
+  for (let s = 0; s < 2; s++) {
+    const tx = nx + d; if (tx < 0 || tx >= W || cell[idx(tx, y)] !== AIR) break;
+    nx = tx; if (y + 1 < H && cell[idx(nx, y + 1)] === AIR) break;
+  }
+  if (nx === x) return false;
+  flowDir[i] = d; move(i, idx(nx, y)); return true;
+}
+
+// ---------- digging & building ----------
+function brush(gx, gy) {
+  const r2 = BRUSH * BRUSH;
+  for (let y = Math.floor(gy - BRUSH); y <= gy + BRUSH; y++) for (let x = Math.floor(gx - BRUSH); x <= gx + BRUSH; x++) {
+    if (!inb(x, y) || (x + .5 - gx) ** 2 + (y + .5 - gy) ** 2 > r2) continue;
+    const i = idx(x, y);
+    if (tool === 'dig') { if (cell[i] === DIRT || cell[i] === BUILT) { cell[i] = AIR; bag++; } }
+    else if (cell[i] === AIR && bag > 0 && !(Math.abs(x - spring.x) <= 1 && y <= spring.y + 1)) { cell[i] = BUILT; bag--; }
+  }
+  ui();
+}
+
+// ---------- rendering ----------
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const off = document.createElement('canvas'); off.width = W; off.height = H;
+const octx = off.getContext('2d'), img = octx.createImageData(W, H), px = img.data;
+let view = { s: 8, ox: 0, oy: 0, dpr: 1 };
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3), vw = innerWidth, vh = innerHeight;
+  cv.width = vw * dpr; cv.height = vh * dpr; cv.style.width = vw + 'px'; cv.style.height = vh + 'px';
+  const top = document.getElementById('meter').getBoundingClientRect().bottom + 6;
+  const bot = vh - document.getElementById('bar').getBoundingClientRect().top + 6;
+  const s = Math.min(vw / W, (vh - top - bot) / H);
+  view = { s, ox: (vw - W * s) / 2, oy: top + (vh - top - bot - H * s) / 2, dpr };
+}
+
+function paintCells(t) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = idx(x, y), n = noise[i], o = i * 4, c = cell[i];
+    let r = 0, g = 0, b = 0, a = 255;
+    if (c === AIR) {
+      if (!cave[i]) a = 0;
+      else { const k = .8 + .35 * n; r = 62 * k; g = 40 * k; b = 26 * k; }
+    } else if (c === DIRT) {
+      if (grass[i]) { const k = .88 + .25 * n; r = 98 * k; g = 172 * k; b = 66 * k; }
+      else { const d = y / H, k = .86 + .28 * n; r = (160 - 50 * d) * k; g = (108 - 36 * d) * k; b = (62 - 18 * d) * k; }
+    } else if (c === BUILT) { const k = .9 + .2 * ((x + y) & 1 ? n : 1 - n); r = 190 * k; g = 136 * k; b = 84 * k; }
+    else if (c === ROCK) {
+      const k = .78 + .36 * n + (y > 0 && cell[i - W] !== ROCK ? .18 : 0); r = 108 * k; g = 114 * k; b = 128 * k;
+    } else if (c === WATER) {
+      const sh = Math.sin(t * .004 + x * .8 + y * .5) * 14, top = y === 0 || cell[i - W] !== WATER;
+      if (top) { r = 140 + sh; g = 212 + sh; b = 255; } else { r = 44 + sh; g = 140 + sh; b = 240; }
+    } else if (c === ROOT) {
+      const s = sprouts[rootOf[i]], full = s.got >= s.need, strand = ((x * 7 + y * 3) % 5 === 0) || n > .72;
+      if (strand) { r = full ? 150 : 222; g = full ? 220 : 200; b = full ? 120 : 150; }
+      else { r = 84; g = 58; b = 38; }
+    }
+    px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = a;
+  }
+  // falling water leaves a short trail so the stream reads as a stream, not drips
+  for (let y = 2; y < H - 1; y++) for (let x = 0; x < W; x++) {
+    const i = idx(x, y); if (cell[i] !== WATER || cell[i + W] !== AIR) continue;
+    for (let k = 1; k <= 2; k++) { const j = i - k * W; if (cell[j] !== AIR) break;
+      const o = j * 4, al = k === 1 ? .75 : .45;
+      px[o] = px[o] * (1 - al) + 120 * al; px[o + 1] = px[o + 1] * (1 - al) + 196 * al; px[o + 2] = px[o + 2] * (1 - al) + 255 * al;
+      px[o + 3] = Math.max(px[o + 3], 255 * al); }
+  }
+  octx.putImageData(img, 0, 0);
+}
+
+const clouds = [[6, 3, 5], [30, 7, 4], [44, 2, 3.5]];
+function draw(t) {
+  const { s, ox, oy, dpr } = view;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
+  // sky behind everything
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#79c3ff'); sky.addColorStop(.45, '#cdeaff'); sky.addColorStop(1, '#e9f6ff');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff6c0'; ctx.beginPath(); ctx.arc(W - 6, 5, 2.6, 0, 7); ctx.fill();
+  ctx.fillStyle = '#ffffffcc';
+  for (const [cx, cy, r] of clouds) {
+    const x = ((cx + t * .0006 * r) % (W + 12)) - 6;
+    ctx.beginPath(); ctx.ellipse(x, cy, r, r * .45, 0, 0, 7); ctx.ellipse(x + r * .5, cy - r * .25, r * .55, r * .4, 0, 0, 7); ctx.fill();
+  }
+  paintCells(t);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, W, H);
+  drawSpring(t);
+  ctx.restore();
+  sprouts.forEach(sp => drawSprout(sp, t));
+  if (pointer.down) {
+    ctx.strokeStyle = tool === 'dig' ? '#fff' : '#ffd23f'; ctx.lineWidth = .25;
+    ctx.beginPath(); ctx.arc(pointer.gx, pointer.gy, BRUSH, 0, 7); ctx.stroke();
+  }
+}
+
+function drawSpring(t) {
+  const x = spring.x + .5, y = spring.y;
+  ctx.fillStyle = '#7d8a96'; ctx.fillRect(x - 1.1, -1, 2.2, y + 1);
+  ctx.fillStyle = '#a9b6c2'; ctx.fillRect(x - .7, -1, .5, y + 1);
+  ctx.fillStyle = '#5d6872'; ctx.fillRect(x - 1.6, y - .9, 3.2, .9);
+  const wx = x + 2.2, wy = y - 2.6, ang = tapOpen ? t * .004 : 0;
+  ctx.strokeStyle = tapOpen ? '#2f8bff' : '#e0453a'; ctx.lineWidth = .4;
+  ctx.beginPath(); ctx.arc(wx, wy, 1.1, 0, 7); ctx.stroke();
+  for (let k = 0; k < 3; k++) {
+    const a = ang + k * Math.PI / 3;
+    ctx.beginPath(); ctx.moveTo(wx - Math.cos(a) * 1.1, wy - Math.sin(a) * 1.1); ctx.lineTo(wx + Math.cos(a) * 1.1, wy + Math.sin(a) * 1.1); ctx.stroke();
+  }
+  ctx.fillStyle = '#7d8a96'; ctx.fillRect(x + 1, wy - .25, .9, .5);
+}
+
+function mix(a, b, k) { return a.map((v, i) => Math.round(v + (b[i] - v) * k)); }
+function drawSprout(sp, t) {
+  const p = Math.min(1, sp.got / sp.need), x = sp.x + .5, y = sp.y;
+  const sway = Math.sin(t * .0015 + sp.x) * (.15 + .25 * p);
+  const h = 2.2 + 4.3 * p, [r, g, b] = mix([156, 132, 70], [58, 172, 64], p);
+  const col = `rgb(${r},${g},${b})`, tx = x + sway, ty = y - h;
+  ctx.strokeStyle = col; ctx.lineWidth = .45; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x, y - h * .5, tx, ty); ctx.stroke();
+  ctx.fillStyle = col;
+  const droop = (1 - p) * .9;
+  for (const [f, side] of [[.35, -1], [.6, 1], [.82, -1]]) {
+    if (f > .4 + p) continue;
+    const lx = x + sway * f, ly = y - h * f, sz = .8 + 1.1 * p;
+    ctx.save(); ctx.translate(lx, ly); ctx.rotate(side * (-.6 + droop) + (side < 0 ? Math.PI : 0));
+    ctx.beginPath(); ctx.ellipse(sz * .55, 0, sz * .6, sz * .26, 0, 0, 7); ctx.fill(); ctx.restore();
+  }
+  if (p >= 1) {
+    const k = Math.min(1, (performance.now() - sp.fullAt) / 600), pr = 1.1 * k;
+    ctx.fillStyle = sp.col;
+    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + t * .0004;
+      ctx.beginPath(); ctx.arc(tx + Math.cos(a) * pr, ty + Math.sin(a) * pr, .75 * k, 0, 7); ctx.fill(); }
+    ctx.fillStyle = '#fff1a0'; ctx.beginPath(); ctx.arc(tx, ty, .6 * k, 0, 7); ctx.fill();
+  } else {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(tx, ty, .45, 0, 7); ctx.fill();
+    // thirst bar
+    const bw = 4, bx = x - bw / 2, by = y - h - 2;
+    ctx.fillStyle = '#fff'; ctx.fillRect(bx - .2, by - .2, bw + .4, 1);
+    ctx.fillStyle = '#3a2412'; ctx.fillRect(bx, by, bw, .6);
+    ctx.fillStyle = '#2f8bff'; ctx.fillRect(bx, by, bw * p, .6);
+    ctx.fillStyle = '#2f8bff'; ctx.beginPath(); ctx.arc(bx - 1, by + .45, .5, 0, Math.PI);
+    ctx.lineTo(bx - 1, by - .7); ctx.closePath(); ctx.fill();
+  }
+}
+
+// ---------- input ----------
+const pointer = { down: false, gx: 0, gy: 0 };
+const toGrid = e => [(e.clientX - view.ox) / view.s, (e.clientY - view.oy) / view.s];
+cv.addEventListener('pointerdown', e => {
+  if ((state !== 'play' && state !== 'dry') || !panel.classList.contains('hidden')) return;
+  const [gx, gy] = toGrid(e);
+  if (!tapOpen && Math.abs(gx - spring.x - .5) < 3.5 && gy < spring.y + 1 && gy > -1) { openTap(); return; }
+  cv.setPointerCapture(e.pointerId);
+  pointer.down = true; pointer.gx = gx; pointer.gy = gy; brush(gx, gy); hideHint();
+});
+cv.addEventListener('pointermove', e => {
+  if (!pointer.down) return;
+  const [gx, gy] = toGrid(e), d = Math.hypot(gx - pointer.gx, gy - pointer.gy), n = Math.ceil(d / .5);
+  for (let k = 1; k <= n; k++) brush(pointer.gx + (gx - pointer.gx) * k / n, pointer.gy + (gy - pointer.gy) * k / n);
+  pointer.gx = gx; pointer.gy = gy;
+});
+const up = () => { pointer.down = false; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+const panel = $('panel');
+function setTool(t) { tool = t; $('digBtn').classList.toggle('on', t === 'dig'); $('buildBtn').classList.toggle('on', t === 'build'); }
+function openTap() { if (tapOpen) return; tapOpen = true; lastActive = tick; ui(); }
+function ui() {
+  $('title').textContent = `${lvl + 1} · ${L.name}`;
+  $('bag').textContent = bag;
+  $('meterFill').style.width = (100 * waterLeft / L.water) + '%';
+  $('t3').style.left = (100 * STAR3 * idealLeft()) + '%'; $('t2').style.left = (100 * STAR2 * idealLeft()) + '%';
+  $('tapBtn').disabled = tapOpen;
+  $('tapBtn').textContent = tapOpen ? '💧 Flowing' : '💧 Open tap';
+}
+let hintTimer;
+function showHint(s) { const h = $('hint'); h.textContent = s; h.style.opacity = 1; clearTimeout(hintTimer); hintTimer = setTimeout(hideHint, 6000); }
+function hideHint() { $('hint').style.opacity = 0; }
+const idealLeft = () => 1 - sprouts.reduce((a, s) => a + s.need, 0) / L.water;
+function starsFor(left) { const k = left / idealLeft(); return k >= STAR3 ? 3 : k >= STAR2 ? 2 : 1; }
+const starHtml = n => '<div class="stars">' + [0, 1, 2].map(i => i < n ? '★' : '<span class="off">★</span>').join('') + '</div>';
+
+function onWin() {
+  if (QUIET) return;
+  const n = starsFor(waterLeft / L.water);
+  save.stars[lvl] = Math.max(save.stars[lvl] || 0, n);
+  save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, lvl + 2)); persist();
+  setTimeout(() => {
+    const last = lvl === LEVELS.length - 1;
+    showPanel(`<h2>${last ? 'Garden in bloom!' : 'In bloom!'}</h2>${starHtml(n)}
+      <p>${Math.round(100 * waterLeft / L.water)}% of the spring left over.${n < 3 ? ' Waste less water for more stars.' : ''}</p>
+      <div class="act"><button onclick="play(${lvl})">↻ Again</button>
+      ${last ? '<button class="go" onclick="showLevels()">Levels</button>' : `<button class="go" onclick="play(${lvl + 1})">Next ▶</button>`}</div>`);
+  }, 1300);
+}
+function onDry() {
+  if (QUIET) return;
+  showPanel(`<h2 style="color:#ffcf96">Out of water</h2><p>The spring has run dry before every sprout could drink.</p>
+    <div class="act"><button onclick="hidePanel()">Keep digging</button><button class="go" onclick="play(${lvl})">↻ Retry</button></div>`);
+}
+function showPanel(html) { panel.innerHTML = html; panel.classList.remove('hidden'); }
+function hidePanel() { panel.classList.add('hidden'); }
+function showLevels() {
+  const total = Object.values(save.stars).reduce((a, b) => a + b, 0);
+  showPanel(`<h1>Trickle</h1><p>Shape the land so the spring’s water reaches every thirsty sprout.</p>
+    <div class="grid">${LEVELS.map((l, i) => `<button ${i >= save.unlocked ? 'disabled' : ''} onclick="play(${i})">${i + 1}
+      <small>${'★'.repeat(save.stars[i] || 0)}${'☆'.repeat(3 - (save.stars[i] || 0))}</small></button>`).join('')}</div>
+    <p style="opacity:.7;font-size:13px">★ ${total} / ${LEVELS.length * 3}</p>
+    <div class="act"><button class="go" onclick="play(${Math.min(save.unlocked, LEVELS.length) - 1})">Play</button></div>
+    <button class="link" onclick="location.href='../'">Back to the arcade</button>`);
+}
+function play(n) { hidePanel(); loadLevel(n); showHint(L.hint); }
+
+$('digBtn').onclick = () => setTool('dig');
+$('buildBtn').onclick = () => setTool('build');
+$('tapBtn').onclick = openTap;
+$('restartBtn').onclick = () => play(lvl);
+$('levelsBtn').onclick = showLevels;
+
+// ---------- test hooks ----------
+// #sim: auto-solve every level (dig a channel along a downhill path, floor it where it crosses air)
+// and print the result. ?lv=N&solve=1&t=STEPS renders a level after N steps for screenshots.
+const SIM = location.hash === '#sim', QUIET = SIM || location.search.includes('lv=');
+function autoSolve(only) {
+  const carve = new Set(), floor = [];
+  for (const sp of sprouts) {
+    if (only && sp !== only) continue;
+    const dist = new Float64Array(W * H).fill(Infinity), prev = new Int32Array(W * H).fill(-1);
+    const start = idx(spring.x, spring.y); dist[start] = 0; const q = [start]; let goal = -1;
+    while (q.length) {   // tiny Dijkstra: down/left/right only (water can't climb); dirt costs more than air
+      let bi = 0; for (let k = 1; k < q.length; k++) if (dist[q[k]] < dist[q[bi]]) bi = k;
+      const i = q.splice(bi, 1)[0], x = i % W, y = (i / W) | 0;
+      if (NB.some(([dx, dy]) => inb(x + dx, y + dy) && rootOf[idx(x + dx, y + dy)] === sprouts.indexOf(sp))) { goal = i; break; }
+      for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0]]) {
+        const nx = x + dx, ny = y + dy; if (!inb(nx, ny)) continue;
+        const j = idx(nx, ny), c = cell[j]; if (c === ROCK || c === ROOT) continue;
+        const nd = dist[i] + (c === AIR ? 1 : 3);
+        if (nd < dist[j]) { if (dist[j] === Infinity) q.push(j); dist[j] = nd; prev[j] = i; }
+      }
+    }
+    if (goal < 0) return false;
+    const path = []; for (let i = goal; i >= 0; i = prev[i]) path.push(i);
+    path.reverse();
+    path.forEach((i, k) => { const x = i % W, y = (i / W) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inb(x + dx, y + dy)) carve.add(idx(x + dx, y + dy));
+      const nxt = path[k + 1]; if (nxt !== undefined && ((nxt / W) | 0) === y) for (let dx = -1; dx <= 1; dx++) floor.push([x + dx, y + 2]); });
+  }
+  for (const i of carve) if (cell[i] === DIRT || cell[i] === BUILT) { cell[i] = AIR; bag++; }
+  for (const [x, y] of floor) if (inb(x, y) && !carve.has(idx(x, y)) && cell[idx(x, y)] === AIR) { cell[idx(x, y)] = BUILT; bag--; }
+  return carve;
+}
+function solveStaged(maxSteps) {
+  let t = 0, prevCarve = null; openTap();
+  for (const sp of sprouts) {
+    const carve = autoSolve(sp); if (!carve) return -1;
+    if (prevCarve) for (const i of prevCarve) if (!carve.has(i) && cell[i] === AIR) { cell[i] = BUILT; bag--; }
+    prevCarve = carve;
+    while (state === 'play' && sp.got < sp.need && t < maxSteps) { step(); t++; }
+  }
+  return t;
+}
+function runSim() {
+  const out = [];
+  LEVELS.forEach((l, n) => {
+    loadLevel(n); const t = solveStaged(20000);
+    out.push(`${n + 1} ${l.name}: ${t < 0 ? 'NO PATH ' : ''}${state} after ${t} steps, left ${Math.round(100 * waterLeft / l.water)}%` +
+      ` of ideal ${Math.round(100 * idealLeft())}%, stars ${state === 'won' ? starsFor(waterLeft / l.water) : 0}, bag ${bag}`);
+  });
+  document.body.innerHTML = '<pre id="out">' + out.join('\n') + '</pre>';
+}
+
+// ---------- loop ----------
+let acc = 0, lastT = 0;
+function frame(t) {
+  acc += Math.min(100, t - (lastT || t)); lastT = t;
+  while (acc >= 1000 / STEPS_PER_SEC) { step(); acc -= 1000 / STEPS_PER_SEC; }
+  draw(t);
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', resize);
+if (SIM) runSim();
+else {
+  const q = new URLSearchParams(location.search);
+  resize();
+  if (q.has('lv')) {
+    loadLevel(+q.get('lv') - 1);
+    if (q.get('solve')) solveStaged(+(q.get('t') || 0)); else for (let k = +(q.get('t') || 0); k > 0; k--) step();
+  } else { loadLevel(Math.min(save.unlocked, LEVELS.length) - 1); showLevels(); }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
