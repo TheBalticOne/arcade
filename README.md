@@ -15,8 +15,9 @@ Then Share → Add to Home Screen. It appears as "Arcade" and launches without t
 Pong · UFO Dash · Chopper · Snake · Pac-Man · Rally · Solitaire · Wolf · Tilt · Hangman · Boggle · Word Search · Battleships · Toy Topple · Chess · Riddles · Draw & Guess · Colour by Numbers · Noughts & Crosses · Glow · Maze Dash · Trickle
 
 Each lives in its own folder as `index.html` with a ⊞ button back to the launcher.
-Rally (in `racer/`) is the one 3D game: it loads a vendored three.js r159 (`racer/three.min.js`,
-MIT, licence alongside) and Barlow Condensed (`racer/fonts/`, OFL) so it still works offline.
+Rally (in `racer/`) and Trickle are the 3D games: Rally loads a vendored three.js r159 (`racer/three.min.js`,
+MIT, licence alongside) and Barlow Condensed (`racer/fonts/`, OFL) so it still works offline; Trickle loads
+that same `../racer/three.min.js`, so keep it there.
 Open `trickle/index.html#sim` to auto-solve every Trickle level and list the results.
 Open `racer/index.html#sim` to drive six autopilot laps headlessly; the stats land in the page title.
 `phagocyte.html` is also here but isn't on the launcher grid — reach it directly at
